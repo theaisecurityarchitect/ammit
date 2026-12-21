@@ -21,7 +21,7 @@ fn rejects_unsigned_payload() { /* ... */ }
 - a marker names a threat that does not exist, or cannot be read.
 
 The check is deterministic. It does not call an AI model, and it gives the same
-answer on every run.
+answer on every run. The standard build contains no network code.
 
 > Status: early research project, version 0.1. Not yet published.
 
@@ -31,23 +31,110 @@ answer on every run.
 |---|---|
 | `ammit init` | Writes a starter `threats/model.toml`. |
 | `ammit check [--format text\|json\|sarif]` | The gate. Exit code 1 on errors. SARIF works with GitHub code scanning. |
+| `ammit diff --base REF [--format text\|json\|sarif]` | Compares with the threat model at a git commit. Shows what the change weakens. |
 | `ammit context PATH...` | Lists the threats and protections for the files you are about to change. Useful for people and for coding agents. |
+| `ammit review --base REF [--prompt-only]` | Writes a prompt for an AI reviewer, or asks the Claude API for suggestions. Never changes an exit code. |
 
-Planned: `ammit diff` (flags changes to risky parts without a look at the model),
-`ammit review` (an AI reviewer that only proposes), a GitHub Action, Claude Code
-skills and hooks. See [docs/DESIGN.md](docs/DESIGN.md).
+Exit codes: 0 passed, 1 `check` or `diff` found errors, 2 Ammit could not run.
+
+## What a change does to the model: `ammit diff`
+
+`check` looks at the repository as it is. A pull request could pass it by deleting
+the threat it breaks. `diff` closes that gap: it reads the model from the base commit
+with git and compares.
+
+| It finds | Level |
+|---|---|
+| A threat is gone and no `[[removed]]` entry gives a reason | error |
+| A status went from `mitigated` to something weaker | warning |
+| An acceptance was extended, a severity lowered, `[policy]` loosened | warning |
+| A marker was deleted from the changed files | warning |
+| A new file in a component, with no new threat and no `[[reviewed]]` note | warning |
+
+```toml
+[[removed]]
+id = "T-004"
+reason = "The upload feature was deleted."
+owner = "Asan Stefanski"
+
+[[reviewed]]
+paths = ["src/util.rs"]
+reason = "Only string helpers; no new input or output."
+owner = "Asan Stefanski"
+```
+
+Only errors fail the command. Warnings are for the person who reviews the change.
+
+## GitHub Action
+
+The repository is an action. It builds Ammit, runs `check`, runs `diff` against the
+base of a pull request, and uploads both results as SARIF.
+
+```yaml
+permissions:
+  contents: read
+
+jobs:
+  ammit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # only for the SARIF upload
+    steps:
+      - uses: actions/checkout@<full commit hash>
+        with:
+          persist-credentials: false
+          fetch-depth: 0       # diff needs the base commit
+      - uses: theaisecurityarchitect/ammit@<full commit hash>
+        with:
+          upload-sarif: ${{ github.event.pull_request.head.repo.fork != true }}
+```
+
+Inputs: `root` (default `.`), `base` (default: the pull request's base commit) and
+`upload-sarif` (default `true`). The action needs no secrets. Pin it to a full commit
+hash. See [.github/workflows/ammit.yml](.github/workflows/ammit.yml) for the workflow
+Ammit uses on itself.
+
+## Before a commit
+
+[docs/pre-commit.md](docs/pre-commit.md) shows a `pre-commit` setup and a plain git hook.
+
+## AI reviewer: `ammit review`
+
+`review` builds a prompt from the diff, the findings of `diff`, and the threats of
+the components the change touches. The reviewer is asked for two things: threats the
+change adds that the model lacks, and markers that look wrong.
+
+- By default nothing is sent. Ammit prints the prompt, and you can give it to any
+  model you like.
+- Built with `cargo build --features claude-api`, Ammit asks the Claude API when
+  `ANTHROPIC_API_KEY` is set. `--prompt-only` turns that off. `AMMIT_REVIEW_MODEL`
+  picks the model (default `claude-opus-5-5`).
+- The reviewer gets no tools and cannot write anything. Text from the diff is
+  treated as data, not as instructions. Its answer is a list of suggestions (text or
+  JSON) and `review` always exits 0.
+
+The gate stays `check` and `diff`. An AI reviewer can be wrong or be misled, so read
+its suggestions as hints.
+
+## Claude Code
+
+[integrations/claude-code/](integrations/claude-code/) has a skill that runs
+`ammit context` before edits, a read-only reviewer agent, and a hook that runs
+`ammit check` after edits.
 
 ## What Ammit does not do
 
 - It checks that evidence exists, not that the protection works. A marker on the
   wrong function still counts; people review marker changes in the diff.
-- It does not find threats for you. People write the model; the planned AI reviewer
-  will only suggest.
+- It does not find threats for you. People write the model; the AI reviewer only
+  suggests.
+- `diff` and `review` need git and a checkout that contains the base commit.
 
 ## Ammit checks itself
 
 This repository has its own threat model in [threats/model.toml](threats/model.toml),
-and CI runs `ammit check` on every change.
+and CI runs `ammit check` and `ammit diff` on every change.
 
 ## Licence
 

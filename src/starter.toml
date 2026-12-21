@@ -39,3 +39,17 @@ severity = "high"
 components = ["api"]
 assets = ["user-data"]
 status = "open"
+
+# `ammit diff --base main` compares this file with an earlier commit.
+#
+# A threat that no longer applies needs a reason, or the diff fails:
+#   [[removed]]
+#   id = "T-002"
+#   reason = "The upload feature was deleted."
+#   owner = "Your name"
+#
+# New files in a component that need no new threat get a note:
+#   [[reviewed]]
+#   paths = ["src/util.rs"]
+#   reason = "Only string helpers; no new input or output."
+#   owner = "Your name"

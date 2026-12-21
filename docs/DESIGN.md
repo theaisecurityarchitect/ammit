@@ -40,6 +40,8 @@ Two jobs, as asked:
 - `mitigated` needs evidence: a code marker and a test marker (see below).
 - `accepted` needs a reason, an owner and an expiry date. After the date the threat
   counts as open again.
+- `[[removed]]` records why a threat was taken out (id, reason, owner). `[[reviewed]]`
+  records that new files were looked at and need no new threat (paths, reason, owner).
 - Humans own this file. Ammit and its AI parts may only *propose* changes.
 
 ### 2. Markers in the code
@@ -58,11 +60,21 @@ Plain comments, so they work in every language.
 
 | Command | Deterministic? | What it does |
 |---|---|---|
-| `ammit init` | yes | Writes a starter model and the CI workflow. |
+| `ammit init` | yes | Writes a starter model. |
 | `ammit check` | yes | Fails if a threat has no status, a mitigated threat lacks code or test evidence, an acceptance expired, or a marker names an unknown ID. Output: text, JSON, SARIF (GitHub code scanning). |
-| `ammit diff --base <ref>` | yes | Maps changed files to components. Flags "model drift": a change to a component or trust boundary without a change to the model or a reviewed note. |
+| `ammit diff --base <ref>` | yes | Reads the model at the base commit through git and compares. Error: a threat is gone without a `[[removed]]` reason. Warnings: status downgraded, acceptance extended, severity lowered, policy loosened, marker deleted, new file in a component without a new threat or a `[[reviewed]]` note. Output: text, JSON, SARIF. |
 | `ammit context <paths>` | yes | Prints the threats and mitigations for those paths, for a human or an agent. |
-| `ammit review --base <ref>` | no (AI) | Asks a model which threats the change adds or forgets. Writes proposals only. Never closes a threat, never edits the model. |
+| `ammit review --base <ref>` | no (AI) | Builds a prompt from the diff, the diff findings and the threats of the touched components. Prints the prompt, or asks the Claude API (optional `claude-api` feature, `ANTHROPIC_API_KEY`). Output: a list of suggestions, text or JSON. Always exits 0. Never closes a threat, never edits the model. |
+
+How `diff` calls git: `std::process::Command` with fixed arguments, no shell. The ref
+is checked (no leading `-`, no range, few characters), resolved once behind
+`--end-of-options`, and only the commit hash is used after that. Everything read from
+git has a byte limit.
+
+How `review` keeps the reviewer harmless: no tools in the request, no write access,
+repository text fenced as data, the answer parsed strictly into a bounded list, and
+no exit code depends on it. The network code is only compiled with the `claude-api`
+feature.
 
 The deterministic checks are the gate. The AI reviewer is a second pair of eyes:
 public benchmarks show AI reviewers miss most deliberately hidden flaws, so it must
@@ -70,29 +82,35 @@ never be the only check.
 
 ### 4. Integrations
 
-- GitHub Action: `ammit check` and `ammit diff` on every pull request; SARIF upload.
-- Claude Code: two skills (`threat-model`, `threat-review`), an agent definition for
-  the reviewer, and a hook that runs `ammit context` when a file is opened for editing.
-- Pre-commit hook for local use.
+- GitHub Action (`action.yml`, composite): builds Ammit, runs `check`, runs `diff` on
+  pull requests, uploads SARIF. Minimal rights, outside actions pinned to commit
+  hashes, no checkout credentials kept.
+- Claude Code (`integrations/claude-code/`): a skill (`threat-model`, runs
+  `ammit context` before edits), a read-only reviewer agent
+  (`threat-model-reviewer`), and a hook that runs `ammit check` after edits.
+- Pre-commit (`.pre-commit-hooks.yaml`, `docs/pre-commit.md`).
 
 ## Ammit's own threats (it must survive its own review)
 
 | Threat | Protection | What remains open |
 |---|---|---|
-| A pull request edits the model to hide its own problem. | In CI the model is read from the base branch; model changes need a code owner's approval. | A code owner who approves carelessly. |
-| Prompt injection in the diff, comments or PR text steers the AI reviewer. | The AI reviewer has no write token and no tools; its output is only a proposal; the deterministic gate does not depend on it. | Misleading proposals a human trusts. |
-| Fake evidence: a marker on code that does not mitigate anything. | Mitigations need a test marker too; reviewers see marker changes in the diff. | Ammit checks that evidence exists, not that it is correct. |
-| Supply chain of Ammit itself. | Few dependencies, `cargo deny`/`cargo audit` in CI, signed releases. | The Rust toolchain and the remaining crates. |
+| A pull request edits the model to hide its own problem. | `ammit diff` reads the model from the base commit; a threat cannot vanish without a recorded reason; model changes need a code owner's approval. | A code owner who approves carelessly. Downgrades are warnings, not errors. |
+| Prompt injection in the diff, comments or model text steers the AI reviewer. | The AI reviewer has no write token and no tools; diff text is fenced as data; its output is only a proposal; the deterministic gate does not depend on it. | Misleading proposals a human trusts. |
+| Fake evidence: a marker on code that does not mitigate anything. | Mitigations need a test marker too; reviewers see marker changes in the diff; `diff` reports deleted markers. | Ammit checks that evidence exists, not that it is correct. |
+| Supply chain of Ammit itself. | Three dependencies in the standard build; the API client is an optional feature; `cargo deny` in CI for all features. | The Rust toolchain and the remaining crates. No signed releases yet. |
 | Leaking the threat model (it is a map for attackers). | Works offline; the AI call is opt-in and sends only the parts the change touches. | Private repos still decide who reads the model. |
+| A crafted ref name turns into a git option or a shell command. | No shell, fixed arguments, checked refs, commit hashes only. | Bugs in git itself. |
+| The action or a hook gets too many rights. | Read-only rights, pinned actions, fixed commands, tests that read these files. | The rights the calling workflow grants. |
 
-This table becomes `threats/model.toml` in this repository, so Ammit checks itself.
+The full list is `threats/model.toml` in this repository, so Ammit checks itself.
 
 ## Milestones
 
-1. Model format, `check`, markers, JSON/SARIF output, own threat model. Tests.
-2. `diff` and `context`, GitHub Action, pre-commit hook.
-3. `review` with the Claude API, Claude Code skills, agent and hook.
-4. Use it in the site repo and Khetem. Article and video.
+1. [x] Model format, `check`, markers, JSON/SARIF output, `context`, `init`, own
+   threat model. Tests.
+2. [x] `diff`, GitHub Action, pre-commit hooks.
+3. [x] `review` with the optional Claude API call, Claude Code skill, agent and hook.
+4. [ ] Use it in the site repo and Khetem. Article and video. Signed releases.
 
 ## Prior art (checked 2026-12-21)
 
