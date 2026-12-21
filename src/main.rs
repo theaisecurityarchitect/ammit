@@ -1,5 +1,5 @@
 use ammit::model::{DEFAULT_MODEL_PATH, MAX_MODEL_BYTES, Model};
-use ammit::{check, context, date, diff, git, output, scan};
+use ammit::{check, context, date, diff, git, output, review, scan};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -9,12 +9,15 @@ Ammit weighs every change against your threat model.
 Usage:
   ammit check   [--root DIR] [--model FILE] [--format text|json|sarif]
   ammit diff    --base REF [--root DIR] [--model FILE] [--format text|json|sarif]
+  ammit review  --base REF [--root DIR] [--model FILE] [--format text|json] [--prompt-only]
   ammit context [--root DIR] [--model FILE] [--format text|json] PATH...
   ammit init    [--root DIR]
   ammit --version
 
 `diff` compares with the threat model at a git commit and reports what the change
-weakens.
+weakens. `review` writes a prompt for an AI reviewer; it only asks the Claude API
+when Ammit was built with the `claude-api` feature and ANTHROPIC_API_KEY is set.
+The reviewer only suggests; it never changes an exit code.
 
 Exit codes: 0 passed, 1 check or diff found errors, 2 Ammit could not run.";
 
@@ -24,6 +27,7 @@ struct Args {
     model: Option<PathBuf>,
     format: String,
     base: Option<String>,
+    prompt_only: bool,
     paths: Vec<String>,
 }
 
@@ -36,6 +40,7 @@ fn parse_args() -> Result<Args, String> {
         model: None,
         format: "text".into(),
         base: None,
+        prompt_only: false,
         paths: Vec::new(),
     };
     while let Some(a) = it.next() {
@@ -44,6 +49,7 @@ fn parse_args() -> Result<Args, String> {
             "--model" => args.model = Some(it.next().ok_or("--model needs a file")?.into()),
             "--format" => args.format = it.next().ok_or("--format needs text, json or sarif")?,
             "--base" => args.base = Some(it.next().ok_or("--base needs a git ref")?),
+            "--prompt-only" => args.prompt_only = true,
             "--" => args.paths.extend(it.by_ref()),
             s if s.starts_with("--") => return Err(format!("unknown option {s}\n\n{USAGE}")),
             _ => args.paths.push(a),
@@ -71,6 +77,7 @@ fn main() -> ExitCode {
         }
         "check" => run_check(&args),
         "diff" => run_diff(&args),
+        "review" => run_review(&args),
         "context" => run_context(&args),
         "init" => run_init(&args),
         other => {
@@ -138,7 +145,7 @@ fn run_check(args: &Args) -> ExitCode {
     }
 }
 
-/// Everything `diff` needs: the current model and scan, and the
+/// Everything `diff` and `review` need: the current model and scan, and the
 /// comparison with the base commit.
 fn compare_with_base(
     args: &Args,
@@ -215,6 +222,87 @@ fn run_diff(args: &Args) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// Suggestions from an AI reviewer. Whatever it answers, the exit code is 0: the
+/// gate is `check` and `diff`, never the reviewer.
+fn run_review(args: &Args) -> ExitCode {
+    let json = match args.format.as_str() {
+        "text" => false,
+        "json" => true,
+        other => {
+            eprintln!("ammit: unknown format {other}");
+            return ExitCode::from(2);
+        }
+    };
+    let prepared = compare_with_base(args).and_then(|(model, scanned, _, report)| {
+        let commit = report.base_commit.clone();
+        let (patch, patch_cut) =
+            git::patch(&args.root, &commit, review::MAX_PATCH_BYTES).map_err(|e| e.to_string())?;
+        let checked = check::check(&model, &scanned, date::today());
+        let name = review::model_name(std::env::var("AMMIT_REVIEW_MODEL").ok().as_deref())?;
+        let input = review::ReviewInput {
+            system_name: model.system.name.clone(),
+            base: report.base.clone(),
+            context: context::context(&model, &report.changed_files, &checked.evidence),
+            drift: report.findings,
+            patch,
+            patch_cut,
+        };
+        Ok((input, name))
+    });
+    let (input, name) = match prepared {
+        Ok(v) => v,
+        Err(msg) => {
+            eprintln!("ammit: {msg}");
+            return ExitCode::from(2);
+        }
+    };
+    let prompt = review::build_prompt(&input);
+    let key_is_set = std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|k| !k.is_empty());
+    match review::plan(args.prompt_only, key_is_set) {
+        review::Plan::PromptOnly(reason) => {
+            let out = if json {
+                review::prompt_json(&prompt, reason, &name, input.patch_cut)
+            } else {
+                review::prompt_text(&prompt, reason)
+            };
+            println!("{}", out.trim_end());
+            ExitCode::SUCCESS
+        }
+        review::Plan::Send => send_review(&prompt, &name, input.patch_cut, json),
+    }
+}
+
+#[cfg(feature = "claude-api")]
+fn send_review(prompt: &review::Prompt, name: &str, patch_cut: bool, json: bool) -> ExitCode {
+    eprintln!(
+        "ammit: sending the diff and the threats of the touched components ({} bytes) to the Claude API, model {name}",
+        prompt.system.len() + prompt.user.len()
+    );
+    let suggestions =
+        ammit::claude::ask(prompt, name).and_then(|answer| review::parse_suggestions(&answer));
+    match suggestions {
+        Ok(list) => {
+            let out = if json {
+                review::suggestions_json(&list, name, patch_cut)
+            } else {
+                review::suggestions_text(&list, name, patch_cut)
+            };
+            println!("{}", out.trim_end());
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            eprintln!("ammit: the review did not work: {msg}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(not(feature = "claude-api"))]
+fn send_review(_: &review::Prompt, _: &str, _: bool, _: bool) -> ExitCode {
+    // `review::plan` never chooses to send in a build without the API client.
+    ExitCode::from(2)
 }
 
 fn run_context(args: &Args) -> ExitCode {

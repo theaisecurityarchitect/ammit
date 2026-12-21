@@ -6,12 +6,15 @@
 //! every run.
 
 pub mod check;
+#[cfg(feature = "claude-api")]
+pub mod claude;
 pub mod context;
 pub mod date;
 pub mod diff;
 pub mod git;
 pub mod model;
 pub mod output;
+pub mod review;
 pub mod scan;
 
 /// The starter model written by `ammit init`.

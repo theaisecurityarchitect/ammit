@@ -9,6 +9,13 @@ keywords = ["security", "threat-modeling", "ci", "stride", "review"]
 categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
+anthropic = { version = "0.4.0", default-features = false, features = ["rustls"], optional = true }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+tokio = { version = "1.55.0", default-features = false, features = ["rt"], optional = true }
 toml = "1.2.3"
+
+[features]
+# Off by default: the standard build has no network code. With this feature,
+# `ammit review` can ask the Claude API when ANTHROPIC_API_KEY is set.
+claude-api = ["dep:anthropic", "dep:tokio"]

@@ -39,6 +39,11 @@ name = "Comparison with the base commit (reads through git)"
 paths = ["src/diff.rs", "src/git.rs"]
 
 [[component]]
+id = "review"
+name = "AI reviewer: prompt, answer parsing and the optional Claude API call"
+paths = ["src/review.rs", "src/claude.rs"]
+
+[[component]]
 id = "integrations"
 name = "GitHub Action, pre-commit hooks and editor integrations"
 paths = ["action.yml", ".pre-commit-hooks.yaml", "integrations/"]
@@ -54,6 +59,11 @@ name = "The check's verdict"
 description = "Teams merge code because Ammit said PASSED. A wrong PASSED is the worst failure."
 
 [[asset]]
+id = "api-key"
+name = "The user's Claude API key"
+description = "Read from ANTHROPIC_API_KEY when the optional reviewer call is used."
+
+[[asset]]
 id = "model-content"
 name = "The threat model's content"
 description = "A map of a system's weak spots. Useful to attackers."
@@ -62,6 +72,11 @@ description = "A map of a system's weak spots. Useful to attackers."
 id = "repo-content"
 name = "Repository content Ammit reads (may come from an untrusted pull request)"
 between = ["scanner", "model"]
+
+[[boundary]]
+id = "ai-reviewer"
+name = "Text goes to an AI model and its answer comes back (both untrusted)"
+between = ["review", "cli"]
 
 [[boundary]]
 id = "git-process"
@@ -141,19 +156,17 @@ stride = ["tampering", "elevation-of-privilege"]
 severity = "high"
 components = ["build"]
 status = "mitigated"
-mitigation = "Three direct dependencies; cargo-deny checks advisories, licences and sources on every change; Cargo.lock is committed."
+mitigation = "The standard build has three direct dependencies and no network code. The API client and its TLS stack are only built with the optional `claude-api` feature. cargo-deny checks advisories, licences and sources for all features on every change; Cargo.lock is committed."
 
 [[threat]]
 id = "T-008"
-title = "Prompt injection in a diff steers the planned AI reviewer"
+title = "Prompt injection in a diff, a comment or the model's text steers the AI reviewer"
 stride = ["tampering", "elevation-of-privilege"]
 severity = "high"
-components = ["gate"]
+components = ["review"]
 assets = ["verdict"]
-status = "accepted"
-reason = "The AI reviewer is not built yet (milestone 3). It will run without tools or write access, and only propose; the deterministic gate will not depend on it."
-owner = "Asan Stefanski"
-expires = "2027-03-31"
+status = "mitigated"
+mitigation = "The reviewer cannot act: the request carries no tools, it has no write access, and `ammit review` always exits 0, so `check` and `diff` never depend on it. Repository text is fenced as data and cannot close its block. The answer is parsed strictly into a bounded list of printable suggestions. What remains is T-015."
 
 [[threat]]
 id = "T-009"
@@ -203,3 +216,25 @@ components = ["integrations", "build"]
 assets = ["verdict"]
 status = "mitigated"
 mitigation = "Workflows grant contents: read (plus security-events: write for the SARIF upload), keep no checkout credentials and use no secrets. Outside actions are pinned to full commit hashes. Inputs reach scripts only as environment variables, and the base ref is checked by Ammit itself. The pre-commit hooks run fixed commands and take no file names."
+
+[[threat]]
+id = "T-014"
+title = "`ammit review` sends the threat model, code or the API key somewhere the user did not intend"
+stride = ["information-disclosure"]
+severity = "high"
+components = ["review", "cli"]
+assets = ["model-content", "api-key"]
+status = "mitigated"
+mitigation = "The standard build cannot send anything. With the `claude-api` feature, a request is made only when ANTHROPIC_API_KEY is set and --prompt-only is not given, and Ammit says so on stderr first. Only threats of the components the change touches are included. The key is read from the environment and never printed."
+
+[[threat]]
+id = "T-015"
+title = "The AI reviewer is wrong or was steered, and a person trusts its suggestions or its silence"
+stride = ["repudiation"]
+severity = "medium"
+components = ["review"]
+assets = ["verdict"]
+status = "accepted"
+reason = "No program can check this. The output says it is suggestions only, the gate does not use it, and public tests show AI reviewers miss many hidden flaws. People must read the diff themselves."
+owner = "Asan Stefanski"
+expires = "2027-06-30"
