@@ -1,0 +1,41 @@
+# Threat model for this repository, checked by Ammit.
+# People own this file. Tools may propose changes, but a person decides.
+version = 1
+
+[system]
+name = "My service"
+description = "What the system does, in one or two sentences."
+
+[policy]
+fail_on_open = "low"          # open threats at or above this severity fail the check
+require_test_evidence = true  # a mitigated threat needs a test or CI step that checks it
+max_accept_days = 180         # longest time a risk may stay accepted
+
+[scan]
+exclude = []                  # path prefixes that are not scanned for markers
+
+[[component]]
+id = "api"
+name = "Web API"
+paths = ["src/"]
+
+[[asset]]
+id = "user-data"
+name = "User data"
+
+[[boundary]]
+id = "internet"
+name = "Requests from the internet"
+between = ["api"]
+
+# Statuses: open, mitigated, accepted, transferred.
+# Mark the code that protects:   // ammit: mitigates T-001
+# Mark the test that checks it:  // ammit: verifies T-001
+[[threat]]
+id = "T-001"
+title = "Someone calls the API without logging in"
+stride = ["spoofing", "elevation-of-privilege"]
+severity = "high"
+components = ["api"]
+assets = ["user-data"]
+status = "open"

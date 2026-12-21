@@ -1,0 +1,18 @@
+# cargo-deny: which dependencies Ammit may use.
+# ammit: mitigates T-007 (advisories, licences and sources are checked)
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

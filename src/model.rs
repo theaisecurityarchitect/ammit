@@ -1,0 +1,268 @@
+//! The threat model file (`threats/model.toml`) and its types.
+
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::path::Path;
+
+/// Where Ammit looks for the model unless told otherwise.
+pub const DEFAULT_MODEL_PATH: &str = "threats/model.toml";
+
+/// Model files larger than this are refused, so a hostile file cannot exhaust memory.
+// ammit: mitigates T-006 (size limit; unknown fields are refused, not ignored)
+pub const MAX_MODEL_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Model {
+    pub version: u32,
+    pub system: System,
+    #[serde(default)]
+    pub policy: Policy,
+    #[serde(default)]
+    pub scan: Scan,
+    #[serde(default, rename = "component")]
+    pub components: Vec<Component>,
+    #[serde(default, rename = "asset")]
+    pub assets: Vec<Asset>,
+    #[serde(default, rename = "boundary")]
+    pub boundaries: Vec<Boundary>,
+    #[serde(default, rename = "threat")]
+    pub threats: Vec<Threat>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct System {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    /// Open threats at or above this severity fail the check.
+    #[serde(default = "Policy::default_fail_on_open")]
+    pub fail_on_open: Severity,
+    /// A mitigated threat needs a `verifies` marker (a test or CI check), not only code.
+    #[serde(default = "Policy::default_true")]
+    pub require_test_evidence: bool,
+    /// Longest allowed time for an acceptance, in days from today.
+    #[serde(default = "Policy::default_max_accept_days")]
+    pub max_accept_days: u32,
+}
+
+impl Policy {
+    fn default_fail_on_open() -> Severity {
+        Severity::Low
+    }
+    fn default_true() -> bool {
+        true
+    }
+    fn default_max_accept_days() -> u32 {
+        365
+    }
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Policy {
+            fail_on_open: Self::default_fail_on_open(),
+            require_test_evidence: true,
+            max_accept_days: Self::default_max_accept_days(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Scan {
+    /// Path prefixes (relative to the repository root) that are not scanned for markers.
+    #[serde(default)]
+    pub exclude: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Component {
+    pub id: String,
+    pub name: String,
+    /// Path prefixes that belong to this component, relative to the repository root.
+    #[serde(default)]
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Asset {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Boundary {
+    pub id: String,
+    pub name: String,
+    /// The components on either side of the boundary.
+    #[serde(default)]
+    pub between: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Threat {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub stride: Vec<Stride>,
+    pub severity: Severity,
+    #[serde(default)]
+    pub components: Vec<String>,
+    #[serde(default)]
+    pub assets: Vec<String>,
+    pub status: Status,
+    /// How the threat is mitigated (for `mitigated`).
+    #[serde(default)]
+    pub mitigation: String,
+    /// Why the risk is accepted or transferred.
+    #[serde(default)]
+    pub reason: String,
+    /// Who accepted the risk.
+    #[serde(default)]
+    pub owner: String,
+    /// Last day the acceptance is valid, as `YYYY-MM-DD`.
+    #[serde(default)]
+    pub expires: String,
+    /// Who carries a transferred risk.
+    #[serde(default)]
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Stride {
+    Spoofing,
+    Tampering,
+    Repudiation,
+    InformationDisclosure,
+    DenialOfService,
+    ElevationOfPrivilege,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+impl fmt::Display for Severity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Severity::Low => "low",
+            Severity::Medium => "medium",
+            Severity::High => "high",
+            Severity::Critical => "critical",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Open,
+    Mitigated,
+    Accepted,
+    Transferred,
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Status::Open => "open",
+            Status::Mitigated => "mitigated",
+            Status::Accepted => "accepted",
+            Status::Transferred => "transferred",
+        })
+    }
+}
+
+#[derive(Debug)]
+pub enum LoadError {
+    Io(std::io::Error),
+    TooLarge(u64),
+    Parse(String),
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LoadError::Io(e) => write!(f, "cannot read the threat model: {e}"),
+            LoadError::TooLarge(n) => write!(
+                f,
+                "the threat model is {n} bytes; the limit is {MAX_MODEL_BYTES} bytes"
+            ),
+            LoadError::Parse(e) => write!(f, "the threat model is not valid: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+impl Model {
+    pub fn parse(text: &str) -> Result<Model, LoadError> {
+        toml::from_str(text).map_err(|e| LoadError::Parse(e.to_string()))
+    }
+
+    pub fn load(path: &Path) -> Result<Model, LoadError> {
+        let meta = std::fs::metadata(path).map_err(LoadError::Io)?;
+        if meta.len() > MAX_MODEL_BYTES {
+            return Err(LoadError::TooLarge(meta.len()));
+        }
+        let text = std::fs::read_to_string(path).map_err(LoadError::Io)?;
+        Model::parse(&text)
+    }
+
+    pub fn threat(&self, id: &str) -> Option<&Threat> {
+        self.threats.iter().find(|t| t.id == id)
+    }
+
+    /// Components whose paths contain the given repository-relative path.
+    pub fn components_for(&self, rel_path: &str) -> Vec<&Component> {
+        self.components
+            .iter()
+            .filter(|c| c.paths.iter().any(|p| path_matches(p, rel_path)))
+            .collect()
+    }
+}
+
+/// A component path is a prefix: `src/` matches `src/main.rs`, `Cargo.toml` matches itself.
+pub fn path_matches(prefix: &str, rel_path: &str) -> bool {
+    let prefix = prefix.trim_start_matches("./");
+    if prefix.is_empty() {
+        return false;
+    }
+    if prefix.ends_with('/') {
+        rel_path.starts_with(prefix)
+    } else {
+        rel_path == prefix || rel_path.starts_with(&format!("{prefix}/"))
+    }
+}
+
+/// Threat IDs look like `T-001`: capital letters, a dash, digits.
+pub fn is_valid_id(id: &str) -> bool {
+    let Some((head, tail)) = id.split_once('-') else {
+        return false;
+    };
+    !head.is_empty()
+        && head.chars().all(|c| c.is_ascii_uppercase())
+        && !tail.is_empty()
+        && tail.chars().all(|c| c.is_ascii_digit())
+}

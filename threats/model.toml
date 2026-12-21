@@ -1,0 +1,153 @@
+# Ammit's own threat model. Ammit checks itself with it on every change.
+version = 1
+
+[system]
+name = "Ammit"
+description = "Command-line tool that checks a repository's threat model against markers in its code and tests."
+
+[policy]
+fail_on_open = "low"
+require_test_evidence = true
+max_accept_days = 365
+
+[scan]
+exclude = ["src/starter.toml"]   # the starter model quotes markers as examples
+
+[[component]]
+id = "cli"
+name = "Command line"
+paths = ["src/main.rs"]
+
+[[component]]
+id = "model"
+name = "Threat model reader"
+paths = ["src/model.rs", "src/date.rs", "src/starter.toml"]
+
+[[component]]
+id = "scanner"
+name = "Marker scanner"
+paths = ["src/scan.rs"]
+
+[[component]]
+id = "gate"
+name = "Check, context and output"
+paths = ["src/check.rs", "src/context.rs", "src/output.rs", "src/lib.rs"]
+
+[[component]]
+id = "build"
+name = "Dependencies and CI"
+paths = ["Cargo.toml", "Cargo.lock", "deny.toml", ".github/"]
+
+[[asset]]
+id = "verdict"
+name = "The check's verdict"
+description = "Teams merge code because Ammit said PASSED. A wrong PASSED is the worst failure."
+
+[[asset]]
+id = "model-content"
+name = "The threat model's content"
+description = "A map of a system's weak spots. Useful to attackers."
+
+[[boundary]]
+id = "repo-content"
+name = "Repository content Ammit reads (may come from an untrusted pull request)"
+between = ["scanner", "model"]
+
+[[boundary]]
+id = "pull-request"
+name = "Pull requests from outside run in CI"
+between = ["build", "gate"]
+
+[[threat]]
+id = "T-001"
+title = "A pull request edits the threat model to hide its own problem"
+stride = ["tampering"]
+severity = "high"
+components = ["model", "build"]
+assets = ["verdict"]
+status = "accepted"
+reason = "Milestone 2 reads the model from the base branch in CI. Until then, changes to threats/ need a code owner's review."
+owner = "Asan Stefanski"
+expires = "2027-02-28"
+
+[[threat]]
+id = "T-002"
+title = "A misspelled or invented threat ID in a marker counts as evidence or vanishes silently"
+stride = ["tampering", "repudiation"]
+severity = "medium"
+components = ["scanner", "gate"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "Markers naming unknown IDs and markers Ammit cannot read are errors, not ignored."
+
+[[threat]]
+id = "T-003"
+title = "A marker sits on code that does not really protect anything"
+stride = ["repudiation"]
+severity = "medium"
+components = ["gate"]
+assets = ["verdict"]
+status = "accepted"
+reason = "Ammit checks that evidence exists, not that it is correct. Reviewers see every marker change in the diff; mitigated threats also need a test marker."
+owner = "Asan Stefanski"
+expires = "2027-06-30"
+
+[[threat]]
+id = "T-004"
+title = "A risk is accepted forever, or without anyone owning the decision"
+stride = ["repudiation"]
+severity = "medium"
+components = ["gate"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "Acceptances need a reason, an owner and an end date within the policy limit; expired ones fail the check."
+
+[[threat]]
+id = "T-005"
+title = "A hostile repository makes the scanner read outside the tree or exhaust memory"
+stride = ["information-disclosure", "denial-of-service"]
+severity = "high"
+components = ["scanner"]
+status = "mitigated"
+mitigation = "Symbolic links are never followed; files over 2 MB and binary files are skipped and reported."
+
+[[threat]]
+id = "T-006"
+title = "A hostile or sloppy model file crashes Ammit or hides a field through a typo"
+stride = ["denial-of-service", "tampering"]
+severity = "medium"
+components = ["model"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "Model files over 1 MB are refused; unknown fields are an error, so `statsu = \"open\"` cannot slip through."
+
+[[threat]]
+id = "T-007"
+title = "A compromised or vulnerable dependency ends up in Ammit"
+stride = ["tampering", "elevation-of-privilege"]
+severity = "high"
+components = ["build"]
+status = "mitigated"
+mitigation = "Three direct dependencies; cargo-deny checks advisories, licences and sources on every change; Cargo.lock is committed."
+
+[[threat]]
+id = "T-008"
+title = "Prompt injection in a diff steers the planned AI reviewer"
+stride = ["tampering", "elevation-of-privilege"]
+severity = "high"
+components = ["gate"]
+assets = ["verdict"]
+status = "accepted"
+reason = "The AI reviewer is not built yet (milestone 3). It will run without tools or write access, and only propose; the deterministic gate will not depend on it."
+owner = "Asan Stefanski"
+expires = "2027-03-31"
+
+[[threat]]
+id = "T-009"
+title = "The check passes although threats are still open"
+stride = ["repudiation"]
+severity = "high"
+components = ["gate"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "Open threats are errors at every severity by default; a project can only raise the bar in its policy."

@@ -1,0 +1,4 @@
+# Changes to the threat model need the maintainer's review.
+/threats/ @theaisecurityarchitect
+/deny.toml @theaisecurityarchitect
+/.github/ @theaisecurityarchitect
