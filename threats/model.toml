@@ -39,6 +39,11 @@ name = "Comparison with the base commit (reads through git)"
 paths = ["src/diff.rs", "src/git.rs"]
 
 [[component]]
+id = "integrations"
+name = "GitHub Action, pre-commit hooks and editor integrations"
+paths = ["action.yml", ".pre-commit-hooks.yaml", "integrations/"]
+
+[[component]]
 id = "build"
 name = "Dependencies and CI"
 paths = ["Cargo.toml", "Cargo.lock", "deny.toml", ".github/"]
@@ -188,3 +193,13 @@ components = ["diff"]
 assets = ["verdict"]
 status = "mitigated"
 mitigation = "`ammit diff` reports every new file in a component unless the same change adds a threat for that component or a [[reviewed]] note with a reason and an owner. Notes that were already in the base model do not count."
+
+[[threat]]
+id = "T-013"
+title = "The GitHub Action or a hook runs with more rights than it needs, uses an outside action that was moved, or builds a command from untrusted input"
+stride = ["tampering", "elevation-of-privilege"]
+severity = "high"
+components = ["integrations", "build"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "Workflows grant contents: read (plus security-events: write for the SARIF upload), keep no checkout credentials and use no secrets. Outside actions are pinned to full commit hashes. Inputs reach scripts only as environment variables, and the base ref is checked by Ammit itself. The pre-commit hooks run fixed commands and take no file names."

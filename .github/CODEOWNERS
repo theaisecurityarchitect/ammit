@@ -2,3 +2,6 @@
 /threats/ @theaisecurityarchitect
 /deny.toml @theaisecurityarchitect
 /.github/ @theaisecurityarchitect
+/action.yml @theaisecurityarchitect
+/.pre-commit-hooks.yaml @theaisecurityarchitect
+/integrations/ @theaisecurityarchitect

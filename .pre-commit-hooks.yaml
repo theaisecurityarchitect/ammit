@@ -1,0 +1,17 @@
+# Hooks for https://pre-commit.com. See docs/pre-commit.md.
+# Both run a fixed command and take no file names.
+- id: ammit-check
+  name: ammit check (threat model gate)
+  description: Fails if a threat is open, lacks evidence, or an acceptance has run out.
+  entry: ammit check
+  language: rust
+  pass_filenames: false
+  always_run: true
+
+- id: ammit-diff
+  name: ammit diff (what this commit changes in the threat model)
+  description: Fails if a threat disappears without a recorded reason; reports downgrades and deleted markers.
+  entry: ammit diff --base HEAD
+  language: rust
+  pass_filenames: false
+  always_run: true

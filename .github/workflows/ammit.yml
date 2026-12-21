@@ -1,0 +1,29 @@
+name: Threat model
+
+# Ammit's own action, used on Ammit. Copy this file to use the action elsewhere and
+# replace `./` with the action's repository and a full commit hash.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ammit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # only for the SARIF upload
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # `ammit diff` reads the model at the base commit
+      # ammit: verifies T-001 (every pull request is compared with its base)
+      - uses: ./
+        with:
+          # Pull requests from forks get a read-only token and cannot upload.
+          upload-sarif: ${{ github.event.pull_request.head.repo.fork != true }}
