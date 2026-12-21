@@ -34,6 +34,11 @@ name = "Check, context and output"
 paths = ["src/check.rs", "src/context.rs", "src/output.rs", "src/lib.rs"]
 
 [[component]]
+id = "diff"
+name = "Comparison with the base commit (reads through git)"
+paths = ["src/diff.rs", "src/git.rs"]
+
+[[component]]
 id = "build"
 name = "Dependencies and CI"
 paths = ["Cargo.toml", "Cargo.lock", "deny.toml", ".github/"]
@@ -54,6 +59,11 @@ name = "Repository content Ammit reads (may come from an untrusted pull request)
 between = ["scanner", "model"]
 
 [[boundary]]
+id = "git-process"
+name = "Ammit starts git and reads what it prints"
+between = ["diff", "cli"]
+
+[[boundary]]
 id = "pull-request"
 name = "Pull requests from outside run in CI"
 between = ["build", "gate"]
@@ -63,12 +73,10 @@ id = "T-001"
 title = "A pull request edits the threat model to hide its own problem"
 stride = ["tampering"]
 severity = "high"
-components = ["model", "build"]
+components = ["model", "diff", "build"]
 assets = ["verdict"]
-status = "accepted"
-reason = "Milestone 2 reads the model from the base branch in CI. Until then, changes to threats/ need a code owner's review."
-owner = "Asan Stefanski"
-expires = "2027-02-28"
+status = "mitigated"
+mitigation = "`ammit diff` reads the model from the base commit. A threat that disappears without a recorded reason is an error; downgrades, longer acceptances, lower severities, a weaker policy and deleted markers are reported. Changes to threats/ still need a code owner's review."
 
 [[threat]]
 id = "T-002"
@@ -151,3 +159,32 @@ components = ["gate"]
 assets = ["verdict"]
 status = "mitigated"
 mitigation = "Open threats are errors at every severity by default; a project can only raise the bar in its policy."
+
+[[threat]]
+id = "T-010"
+title = "A crafted ref or file name makes Ammit run git with options, or a shell command, the attacker chose"
+stride = ["tampering", "elevation-of-privilege"]
+severity = "high"
+components = ["diff", "cli"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "git is started without a shell and with fixed arguments. The ref is checked (no leading dash, no range, a small set of characters), resolved once behind --end-of-options, and only the commit hash is used afterwards. External diff tools and text converters are switched off."
+
+[[threat]]
+id = "T-011"
+title = "A huge model or file at the base commit exhausts memory while Ammit reads it through git"
+stride = ["denial-of-service"]
+severity = "medium"
+components = ["diff"]
+status = "mitigated"
+mitigation = "Everything read from git has a byte limit; reading stops and git is ended when the limit is passed. The base model has the same 1 MB limit as the model on disk."
+
+[[threat]]
+id = "T-012"
+title = "New code lands in a component and nobody looks at the threat model"
+stride = ["repudiation"]
+severity = "medium"
+components = ["diff"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "`ammit diff` reports every new file in a component unless the same change adds a threat for that component or a [[reviewed]] note with a reason and an owner. Notes that were already in the base model do not count."

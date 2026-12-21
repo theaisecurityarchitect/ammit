@@ -280,3 +280,182 @@ fn init_writes_a_starter_model_and_refuses_to_overwrite() {
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("T-001"), "{out}");
 }
+
+// ---- `ammit diff`: these tests build a real git repository ----
+
+fn git(repo: &Repo, args: &[&str]) {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .current_dir(repo.path())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn commit_all(repo: &Repo, message: &str) {
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-q", "-m", message]);
+}
+
+/// A committed repository with one mitigated threat and its evidence.
+fn base_repo() -> Repo {
+    let repo = Repo::new();
+    repo.write("threats/model.toml", &model(MITIGATED))
+        .write(
+            "src/lib.rs",
+            &format!("// {}\nfn verify() {{}}\n", mark("mitigates", "T-001")),
+        )
+        .write(
+            "tests/t.rs",
+            &format!("#[test] // {}\nfn t() {{}}\n", mark("verifies", "T-001")),
+        );
+    git(&repo, &["init", "-q"]);
+    commit_all(&repo, "base");
+    repo
+}
+
+// ammit: verifies T-001
+#[test]
+fn diff_fails_when_a_threat_disappears_without_a_reason() {
+    let repo = base_repo();
+    // The pull request deletes the threat and its markers: `check` alone is happy.
+    repo.write("threats/model.toml", &model(""))
+        .write("src/lib.rs", "fn verify() {}\n")
+        .write("tests/t.rs", "#[test]\nfn t() {}\n");
+    assert_eq!(run(&repo, &["check"]).0, 0);
+    let (code, out) = run(&repo, &["diff", "--base", "HEAD"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("threat-removed-without-reason"), "{out}");
+    assert!(out.contains("T-001"), "{out}");
+
+    // The same holds after the change is committed, against the commit before it.
+    commit_all(&repo, "hide it");
+    assert_eq!(run(&repo, &["diff", "--base", "HEAD~1"]).0, 1);
+
+    // With a recorded reason the removal is allowed and shown.
+    repo.write(
+        "threats/model.toml",
+        &model(
+            "[[removed]]\nid = \"T-001\"\nreason = \"The endpoint is gone.\"\nowner = \"Sam\"\n",
+        ),
+    );
+    let (code, out) = run(&repo, &["diff", "--base", "HEAD~1"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("note[threat-removed]"), "{out}");
+}
+
+// ammit: verifies T-001
+#[test]
+fn diff_reports_downgrades_and_deleted_markers() {
+    let repo = base_repo();
+    let accepted = MITIGATED.replace(
+        "status = \"mitigated\"",
+        "status = \"accepted\"\nreason = \"later\"\nowner = \"Sam\"\nexpires = \"2027-03-01\"",
+    );
+    repo.write("threats/model.toml", &model(&accepted))
+        .write("tests/t.rs", "#[test]\nfn t() {}\n");
+    let (code, out) = run(&repo, &["diff", "--base", "HEAD", "--format", "json"]);
+    assert_eq!(code, 0, "{out}");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let rules: Vec<&str> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["rule"].as_str().unwrap())
+        .collect();
+    assert!(rules.contains(&"status-downgraded"), "{out}");
+    assert!(rules.contains(&"marker-removed"), "{out}");
+    assert_eq!(v["passed"], true);
+
+    // SARIF works for diff as well.
+    let (_, sarif) = run(&repo, &["diff", "--base", "HEAD", "--format", "sarif"]);
+    let v: serde_json::Value = serde_json::from_str(&sarif).unwrap();
+    assert_eq!(v["version"], "2.1.0");
+    assert!(!v["runs"][0]["results"].as_array().unwrap().is_empty());
+}
+
+// ammit: verifies T-012
+#[test]
+fn diff_reports_new_files_in_a_component_without_a_look_at_the_model() {
+    let repo = base_repo();
+    // Not yet tracked by git: still counts as new.
+    repo.write("src/upload.rs", "fn upload() {}\n");
+    let (code, out) = run(&repo, &["diff", "--base", "HEAD"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("warning[new-file-without-threat] src/upload.rs"),
+        "{out}"
+    );
+
+    let note =
+        "[[reviewed]]\npaths = [\"src/upload.rs\"]\nreason = \"Only a stub.\"\nowner = \"Sam\"\n";
+    repo.write("threats/model.toml", &model(&format!("{MITIGATED}{note}")));
+    let (_, out) = run(&repo, &["diff", "--base", "HEAD"]);
+    assert!(out.contains("PASSED: 0 errors, 0 warnings"), "{out}");
+}
+
+// ammit: verifies T-010
+#[test]
+fn diff_refuses_refs_that_look_like_options_and_never_runs_them() {
+    let repo = base_repo();
+    let target = repo.path().join("owned");
+    for bad in [
+        format!("--output={}", target.display()),
+        "-h".to_string(),
+        "HEAD..HEAD".to_string(),
+        "$(touch owned)".to_string(),
+        "HEAD; touch owned".to_string(),
+    ] {
+        let (code, out) = run(&repo, &["diff", "--base", &bad]);
+        assert_eq!(code, 2, "{bad}: {out}");
+        assert!(out.contains("not a usable git ref"), "{bad}: {out}");
+    }
+    assert!(!target.exists());
+    // An unknown but well-formed ref is a clean error too.
+    let (code, out) = run(&repo, &["diff", "--base", "no-such-branch"]);
+    assert_eq!(code, 2, "{out}");
+    // And --base is required.
+    assert_eq!(run(&repo, &["diff"]).0, 2);
+}
+
+// ammit: verifies T-011
+#[test]
+fn diff_refuses_an_oversized_model_at_the_base_commit() {
+    let repo = Repo::new();
+    let huge = format!("{}\n# {}\n", model(MITIGATED), "x".repeat(1024 * 1024));
+    repo.write("threats/model.toml", &huge);
+    git(&repo, &["init", "-q"]);
+    commit_all(&repo, "base");
+    repo.write("threats/model.toml", &model(""));
+    let (code, out) = run(&repo, &["diff", "--base", "HEAD"]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("too much"), "{out}");
+}
+
+#[test]
+fn diff_without_a_base_model_is_only_a_note() {
+    let repo = Repo::new();
+    repo.write("README.txt", "hello\n");
+    git(&repo, &["init", "-q"]);
+    commit_all(&repo, "base");
+    repo.write("threats/model.toml", &model(""));
+    let (code, out) = run(&repo, &["diff", "--base", "HEAD"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("note[no-base-model]"), "{out}");
+}

@@ -28,6 +28,32 @@ pub struct Model {
     pub boundaries: Vec<Boundary>,
     #[serde(default, rename = "threat")]
     pub threats: Vec<Threat>,
+    /// Threats that were taken out of the model on purpose, with the reason.
+    #[serde(default, rename = "removed")]
+    pub removed: Vec<Removed>,
+    /// Notes that new files were looked at and add no new threat.
+    #[serde(default, rename = "reviewed")]
+    pub reviewed: Vec<Reviewed>,
+}
+
+/// A tombstone for a threat that no longer applies. `ammit diff` fails when a
+/// threat disappears without one, and the ID cannot be used again.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Removed {
+    pub id: String,
+    pub reason: String,
+    pub owner: String,
+}
+
+/// A reviewed note: these paths were added and someone decided they need no new threat.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reviewed {
+    /// Path prefixes, relative to the repository root.
+    pub paths: Vec<String>,
+    pub reason: String,
+    pub owner: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -38,7 +64,7 @@ pub struct System {
     pub description: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     /// Open threats at or above this severity fail the check.
@@ -228,6 +254,16 @@ impl Model {
         }
         let text = std::fs::read_to_string(path).map_err(LoadError::Io)?;
         Model::parse(&text)
+    }
+
+    /// Parses a model that did not come from a file (for example from `git`).
+    pub fn parse_bytes(bytes: &[u8]) -> Result<Model, LoadError> {
+        if bytes.len() as u64 > MAX_MODEL_BYTES {
+            return Err(LoadError::TooLarge(bytes.len() as u64));
+        }
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| LoadError::Parse("the file is not UTF-8 text".into()))?;
+        Model::parse(text)
     }
 
     pub fn threat(&self, id: &str) -> Option<&Threat> {

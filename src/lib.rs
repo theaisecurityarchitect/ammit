@@ -8,6 +8,8 @@
 pub mod check;
 pub mod context;
 pub mod date;
+pub mod diff;
+pub mod git;
 pub mod model;
 pub mod output;
 pub mod scan;

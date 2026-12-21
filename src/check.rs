@@ -28,7 +28,7 @@ pub struct Finding {
 }
 
 impl Finding {
-    fn new(rule: &'static str, level: Level, message: String) -> Self {
+    pub(crate) fn new(rule: &'static str, level: Level, message: String) -> Self {
         Finding {
             rule,
             level,
@@ -38,11 +38,11 @@ impl Finding {
             line: None,
         }
     }
-    fn threat(mut self, id: &str) -> Self {
+    pub(crate) fn threat(mut self, id: &str) -> Self {
         self.threat = Some(id.to_string());
         self
     }
-    fn at(mut self, file: &str, line: usize) -> Self {
+    pub(crate) fn at(mut self, file: &str, line: usize) -> Self {
         self.file = Some(file.to_string());
         self.line = Some(line);
         self
@@ -372,6 +372,19 @@ fn check_structure(model: &Model, findings: &mut Vec<Finding>) {
                 );
             }
         }
+        if model.removed.iter().any(|r| r.id == t.id) {
+            findings.push(
+                Finding::new(
+                    "removed-threat-still-present",
+                    Level::Error,
+                    format!(
+                        "{} is listed under [[removed]] and is also a threat; removed IDs cannot be used again",
+                        t.id
+                    ),
+                )
+                .threat(&t.id),
+            );
+        }
         for a in &t.assets {
             if !assets.contains(a.as_str()) {
                 findings.push(
@@ -383,6 +396,33 @@ fn check_structure(model: &Model, findings: &mut Vec<Finding>) {
                     .threat(&t.id),
                 );
             }
+        }
+    }
+    for r in &model.removed {
+        if !is_valid_id(&r.id) || r.reason.trim().is_empty() || r.owner.trim().is_empty() {
+            findings.push(
+                Finding::new(
+                    "removal-incomplete",
+                    Level::Error,
+                    format!(
+                        "[[removed]] entry `{}` needs a valid id, a reason and an owner",
+                        r.id
+                    ),
+                )
+                .threat(&r.id),
+            );
+        }
+    }
+    for r in &model.reviewed {
+        if r.paths.is_empty() || r.reason.trim().is_empty() || r.owner.trim().is_empty() {
+            findings.push(Finding::new(
+                "review-note-incomplete",
+                Level::Error,
+                format!(
+                    "[[reviewed]] entry for `{}` needs paths, a reason and an owner",
+                    r.paths.join(", ")
+                ),
+            ));
         }
     }
 }

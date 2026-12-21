@@ -109,6 +109,18 @@ pub fn scan(
     Ok(result)
 }
 
+/// Whether the scanner reads markers from this repository-relative path.
+/// `ammit diff` uses it so that the base side follows the same rules as the scan.
+pub fn reads_markers_from(rel: &str, exclude: &[String], model_rel: Option<&str>) -> bool {
+    let mut parts: Vec<&str> = rel.split('/').collect();
+    let name = parts.pop().unwrap_or("");
+    let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    Some(rel) != model_rel
+        && !parts.iter().any(|d| SKIP_DIRS.contains(d))
+        && !SKIP_EXTENSIONS.iter().any(|s| ext.eq_ignore_ascii_case(s))
+        && !exclude.iter().any(|p| crate::model::path_matches(p, rel))
+}
+
 fn relative(root: &Path, path: &Path) -> String {
     let rel = path.strip_prefix(root).unwrap_or(path);
     rel.components()
