@@ -126,3 +126,80 @@ fn pre_commit_hooks_run_fixed_commands() {
         );
     }
 }
+
+/// The value of one key in a Markdown file's front matter.
+fn front_matter(text: &str, key: &str) -> Option<String> {
+    let body = text.strip_prefix("---\n")?;
+    let (head, _) = body.split_once("\n---\n")?;
+    head.lines()
+        .find_map(|l| l.strip_prefix(&format!("{key}:")))
+        .map(|v| v.trim().to_string())
+}
+
+// ammit: verifies T-016
+#[test]
+fn the_reviewer_agent_can_only_read() {
+    let text = read("integrations/claude-code/agents/threat-model-reviewer.md");
+    let tools = front_matter(&text, "tools").expect("the agent must list its tools");
+    let tools: Vec<&str> = tools.split(',').map(str::trim).collect();
+    assert!(!tools.is_empty());
+    for tool in tools {
+        assert!(
+            ["Read", "Grep", "Glob"].contains(&tool),
+            "the reviewer must not have the tool `{tool}`"
+        );
+    }
+    assert!(front_matter(&text, "permissionMode").is_none());
+}
+
+// ammit: verifies T-016
+#[test]
+fn the_hook_runs_one_fixed_command_and_ignores_its_input() {
+    let script = read("integrations/claude-code/hooks/ammit-check.sh");
+    let code: Vec<&str> = script
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    assert!(code.contains(&"if report=$(ammit check 2>&1); then"));
+    for line in &code {
+        for word in [
+            "eval",
+            "$1",
+            "$@",
+            "$*",
+            "jq",
+            "cat",
+            "read ",
+            "xargs",
+            "sh -c",
+            "tool_input",
+        ] {
+            assert!(!line.contains(word), "`{word}` in the hook: {line}");
+        }
+    }
+    // `ammit` is started exactly once, with no variable on its command line.
+    let calls: Vec<&&str> = code.iter().filter(|l| l.contains("ammit check")).collect();
+    assert_eq!(calls.len(), 2, "one call and one message");
+
+    let settings: serde_json::Value =
+        serde_json::from_str(&read("integrations/claude-code/settings.example.json")).unwrap();
+    let hooks = settings["hooks"]["PostToolUse"].as_array().unwrap();
+    assert_eq!(hooks.len(), 1);
+    assert_eq!(hooks[0]["matcher"], "Edit|Write");
+    assert_eq!(
+        hooks[0]["hooks"][0]["command"],
+        "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/ammit-check.sh"
+    );
+}
+
+// ammit: verifies T-016
+#[test]
+fn the_skill_pre_approves_only_ammit_context() {
+    let text = read("integrations/claude-code/skills/threat-model/SKILL.md");
+    assert_eq!(
+        front_matter(&text, "allowed-tools").as_deref(),
+        Some("Bash(ammit context *)")
+    );
+    assert!(text.contains("People own `threats/model.toml`"));
+}

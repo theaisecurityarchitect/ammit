@@ -238,3 +238,13 @@ status = "accepted"
 reason = "No program can check this. The output says it is suggestions only, the gate does not use it, and public tests show AI reviewers miss many hidden flaws. People must read the diff themselves."
 owner = "Asan Stefanski"
 expires = "2027-06-30"
+
+[[threat]]
+id = "T-016"
+title = "A Claude Code integration file lets the reviewer agent change files or run commands, or the hook runs a command built from what was just edited"
+stride = ["tampering", "elevation-of-privilege"]
+severity = "medium"
+components = ["integrations"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "The reviewer agent is limited to Read, Grep and Glob. The hook runs the fixed command `ammit check` and ignores its input. The skill pre-approves only `ammit context` and tells the agent to leave the model to people."
