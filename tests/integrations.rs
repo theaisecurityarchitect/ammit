@@ -204,6 +204,25 @@ fn the_skill_pre_approves_only_ammit_context() {
     assert!(text.contains("People own `threats/model.toml`"));
 }
 
+// ammit: verifies T-016, T-023
+#[test]
+fn the_draft_skill_sends_nothing_unasked_and_leaves_decisions_to_the_user() {
+    let text = read("integrations/claude-code/skills/threat-model-draft/SKILL.md");
+    // No wildcard: `ammit draft --via ...` must still ask for permission.
+    assert_eq!(
+        front_matter(&text, "allowed-tools").as_deref(),
+        Some("Bash(ammit draft), Bash(ammit check)")
+    );
+    for rule in [
+        "Ask the user before you send",
+        "One threat at a time",
+        "Never decide for the user",
+        "The draft is not complete",
+    ] {
+        assert!(text.contains(rule), "missing: {rule}");
+    }
+}
+
 /// These files are copied into other projects. A marker for one of Ammit's own
 /// threats would be an unknown threat there and fail their check.
 #[test]
