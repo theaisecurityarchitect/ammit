@@ -1,8 +1,6 @@
 #!/bin/sh
 # Claude Code hook: runs `ammit check` after a file was edited.
 #
-# ammit: mitigates T-016 (one fixed command; nothing from the edit is read or run)
-#
 # The hook ignores its input. It does not look at which file changed or what was
 # written, so nothing in the repository can change what it runs. If the check
 # fails, exit code 2 hands the report to Claude.

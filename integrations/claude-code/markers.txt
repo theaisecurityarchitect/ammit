@@ -1,0 +1,4 @@
+Do not copy this file. The files next to it are copied into other projects, where a
+marker for one of Ammit's own threats would fail their check. So the marker lives here.
+
+# ammit: mitigates T-016 (agents/: read-only tools; hooks/: one fixed command that ignores its input; skills/: pre-approves only `ammit context`)

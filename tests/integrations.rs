@@ -203,3 +203,14 @@ fn the_skill_pre_approves_only_ammit_context() {
     );
     assert!(text.contains("People own `threats/model.toml`"));
 }
+
+/// These files are copied into other projects. A marker for one of Ammit's own
+/// threats would be an unknown threat there and fail their check.
+#[test]
+fn files_meant_for_copying_carry_no_markers() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("integrations/claude-code");
+    for folder in ["skills", "agents", "hooks"] {
+        let found = ammit::scan::scan(&root.join(folder), &[], None).unwrap();
+        assert!(found.markers.is_empty(), "{folder}: {:?}", found.markers);
+    }
+}
