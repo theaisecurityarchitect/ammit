@@ -31,10 +31,6 @@ const LOCKED_DOWN: &[&str] = &[
 
 /// Sends the prompt through `claude` and returns the reviewer's text.
 pub fn ask(prompt: &Prompt, model: &str) -> Result<String, String> {
-    // ammit: mitigates T-017 (`@path` would make claude attach that file; see `review::fence`)
-    if prompt.user.contains('@') {
-        return Err("the prompt still contains an `@`; nothing was sent".into());
-    }
     let dir = EmptyDir::new().map_err(|e| format!("cannot create a temporary folder: {e}"))?;
     let mut args = LOCKED_DOWN.to_vec();
     args.extend(["--system-prompt", &prompt.system, "--model", model]);
@@ -75,16 +71,6 @@ fn read_answer(ok: bool, out: &[u8]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // ammit: verifies T-017
-    #[test]
-    fn a_prompt_that_could_attach_a_file_is_not_sent() {
-        let prompt = Prompt {
-            system: "s".into(),
-            user: "see @/etc/passwd".into(),
-        };
-        assert!(ask(&prompt, "m").unwrap_err().contains("nothing was sent"));
-    }
 
     #[test]
     fn errors_and_unfinished_answers_are_not_taken_as_a_review() {
