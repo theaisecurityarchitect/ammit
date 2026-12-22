@@ -25,5 +25,6 @@ jobs:
       # ammit: verifies T-001 (every pull request is compared with its base)
       - uses: ./
         with:
-          # Pull requests from forks get a read-only token and cannot upload.
-          upload-sarif: ${{ github.event.pull_request.head.repo.fork != true }}
+          # Pull requests from forks get a read-only token and cannot upload. Private
+          # repositories have code scanning only with a paid GitHub plan.
+          upload-sarif: ${{ !github.event.repository.private && github.event.pull_request.head.repo.fork != true }}
