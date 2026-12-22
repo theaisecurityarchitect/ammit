@@ -47,6 +47,7 @@ model [propose a first draft](#a-first-threat-model-ammit-draft).
 | `ammit check [--format text\|json\|sarif]` | The gate. Exit code 1 on errors. SARIF works with GitHub code scanning. |
 | `ammit diff --base REF [--approved ID,...] [--format text\|json\|sarif]` | Compares with the threat model at a git commit. Exit code 1 when the change weakens it. |
 | `ammit draft [PATH...] [--via claude-cli\|openai-api [--yes] \| --prompt-only]` | Shows which files an AI model would read, or asks it for a first threat model. |
+| `ammit report` | Writes the threat model as a Markdown page with a diagram, to standard output. |
 | `ammit context PATH...` | Lists the threats and protections for the files you are about to change. Useful for people and for coding agents. |
 | `ammit review --base REF [--via claude-cli\|openai-api \| --prompt-only]` | Writes a prompt for an AI reviewer, or asks a model for suggestions. Never changes an exit code. |
 

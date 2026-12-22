@@ -15,6 +15,7 @@ Usage:
                 [--via claude-cli|openai-api | --prompt-only]
   ammit draft   [--root DIR] [--model FILE] [--via claude-cli|openai-api [--yes] | --prompt-only]
                 [PATH...]
+  ammit report  [--root DIR] [--model FILE]
   ammit context [--root DIR] [--model FILE] [--format text|json] PATH...
   ammit init    [--root DIR]
   ammit --version
@@ -25,6 +26,7 @@ threats (or the policy) through, for someone who may decide that. `review` write
 `--via claude-cli` asks through your installed Claude Code. `--via openai-api` asks
 an OpenAI-compatible server (for example with Qwen) through `curl`; it needs
 AMMIT_REVIEW_URL and AMMIT_REVIEW_MODEL, and AMMIT_REVIEW_API_KEY if there is a key.
+`report` writes the threat model as a Markdown page.
 `draft` shows which files an AI model would read and, with `--via`, asks it for a first
 threat model. Every threat starts as open; a person decides. Existing files stay as they are.
 The reviewer only suggests; it never changes an exit code.
@@ -104,6 +106,7 @@ fn main() -> ExitCode {
         "check" => run_check(&args),
         "diff" => run_diff(&args),
         "review" => run_review(&args),
+        "report" => run_report(&args),
         "draft" => run_draft(&args),
         "context" => run_context(&args),
         "init" => run_init(&args),
@@ -385,6 +388,25 @@ fn show_review(
         }
         Err(msg) => {
             eprintln!("ammit: the review did not work: {msg}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// The threat model as a page to read. The exit code says only whether that worked.
+fn run_report(args: &Args) -> ExitCode {
+    if args.format != "text" {
+        eprintln!("ammit: report always writes Markdown");
+        return ExitCode::from(2);
+    }
+    match load(args) {
+        Ok((model, scanned, _)) => {
+            let report = check::check(&model, &scanned, date::today());
+            say(ammit::report::markdown(&model, &report).trim_end());
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            eprintln!("ammit: {msg}");
             ExitCode::from(2)
         }
     }

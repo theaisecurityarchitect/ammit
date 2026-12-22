@@ -16,6 +16,7 @@ pub mod git;
 pub mod model;
 pub mod openai_api;
 pub mod output;
+pub mod report;
 pub mod review;
 pub mod scan;
 

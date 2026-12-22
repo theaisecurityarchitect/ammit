@@ -1,15 +1,16 @@
 # How we do threat models
 
-This is the standard Ammit works by: what a threat model holds, where it lives, how it
-is made, and how it stays true. It builds on Adam Shostack's four questions and on
-STRIDE. `ammit check` and `ammit diff` enforce the parts a program can check; those are
+This is our proposal for one common form: what a threat model holds, where it lives, how
+it is made, and how it stays true. It is not an official standard. It puts established
+practice into a small file next to the code; [the sources](#9-where-this-comes-from) are
+at the end. `ammit check` and `ammit diff` enforce the parts a program can check; those are
 marked with ⚙. The rest is up to people.
 
 ## 1. Where it lives
 
 - One file per repository: `threats/model.toml`. ⚙
 - It is versioned with the code and changes in the same pull request as the code.
-- This file is the only source. Pages for reading are made from it, not written by hand.
+- This file is the only source. The page for reading is made from it: `ammit report`.
 - `threats/draft.toml` holds proposals that nobody has decided about. It is not part of
   the model and does not stay in the repository.
 
@@ -84,6 +85,9 @@ Severity, by what happens if it works:
 
 ## 4. The five states
 
+OWASP names four answers to a threat: mitigate, eliminate, transfer, accept. Eliminate means
+that the risky part is gone; then the threat moves to `[[removed]]` with the reason.
+
 | State | How it is written | What it needs |
 |---|---|---|
 | Open | `status = "open"` | A fix or a decision. The check fails. ⚙ |
@@ -142,3 +146,22 @@ policy, more trust in an actor, and a `remaining` that disappears.
 It does not know whether the list is complete, whether a protection works, or whether a
 text is true. A green check means: everything written down has been decided and has
 evidence. It does not mean the system is safe.
+
+## 9. Where this comes from
+
+- The four questions in section 6, and the idea that a model is work in progress and
+  needs more than one point of view:
+  [Threat Modeling Manifesto](https://www.threatmodelingmanifesto.org/).
+- The answers to a threat, naming what remains, and keeping the model up to date with the
+  system: [OWASP Threat Modeling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html).
+- Description, assumptions, threats, actions and a way to verify them as the content of a
+  model: [OWASP, Threat Modeling](https://community.owasp.org/Threat_Modeling).
+- The six categories: [STRIDE](https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats).
+
+Ours are the file layout, the markers in code and tests, the end date for accepted risks,
+the severity table and the rules in section 5.
+
+There are other formats. The [OWASP Threat Model Library](https://github.com/OWASP/www-project-threat-model-library)
+has a JSON Schema with more detail, [Threagile](https://threagile.io/) describes the
+architecture in YAML, [pytm](https://owasp.org/www-project-pytm/) in Python. Ammit's format
+is smaller, and its point is the link to code and tests. There is no export to them yet.

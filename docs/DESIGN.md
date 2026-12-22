@@ -66,6 +66,7 @@ Plain comments, so they work in every language.
 | `ammit check` | yes | Fails if a threat has no status, a mitigated threat lacks code or test evidence, an acceptance expired, or a marker names an unknown ID. Warns about source files in no component and components without a threat. Output: text, JSON, SARIF (GitHub code scanning). |
 | `ammit diff --base <ref>` | yes | Reads the model at the base commit through git and compares. Errors in strict mode (`strict_diff`, the default): threat gone, status downgraded, acceptance extended, severity lowered, policy loosened, scan narrowed, marker deleted, actor trusted more, remaining risk no longer named. Warning: new file in a component without a new threat or a `[[reviewed]]` note. Output: text, JSON, SARIF. |
 | `ammit draft [paths]` | no (AI) | Proposes a first threat model from the code, or additions to an existing one. Lists the files first and sends only with `--via` and a yes. Writes one new file, every threat `open`. Exits 2 if it could not run. |
+| `ammit report` | yes | Writes the model and the result of the check as a Markdown page with a data flow diagram. Text from the model is escaped. |
 | `ammit context <paths>` | yes | Prints the threats and mitigations for those paths, for a human or an agent. |
 | `ammit review --base <ref>` | no (AI) | Builds a prompt from the diff, the diff findings and the threats of the touched components. Prints the prompt, or asks a model: through the installed Claude Code (`--via claude-cli`) or an OpenAI-compatible server such as one running Qwen (`--via openai-api`). Output: a list of suggestions, text or JSON. Exits 0 whatever the reviewer says, 2 if it could not run. Never closes a threat, never edits the model. |
 
@@ -142,7 +143,8 @@ The full list is `threats/model.toml` in this repository, so Ammit checks itself
 4. [x] `draft` with a guided skill, coverage warnings in `check`.
 5. [ ] A standard for threat models.
    - [x] `docs/STANDARD.md`; actors, flows, assumptions and `remaining` in the format.
-   - [ ] `ammit import` for existing Markdown tables, `ammit report` for reading.
+   - [x] `ammit report` for reading.
+   - [ ] Import of existing Markdown tables. Export to the OWASP schema.
    - [ ] Reminder when a model was not read for long, overview over several projects.
 6. [ ] Use it in other projects. Article and video. Signed releases.
 
@@ -152,6 +154,9 @@ The full list is `threats/model.toml` in this repository, so Ammit checks itself
   evidence on every change.
 - Grim Prompter: agent skill that writes an evidence-traced threat model and reviews
   changes against it; AI-driven, no deterministic gate.
+- OWASP Threat Model Library: a JSON Schema and a collection of threat models. Larger
+  than what Ammit needs, with trust zones, data stores and risk scores; no link to code
+  or tests.
 - An open issue in another project (0sec-labs/0security #512) describes the gap Ammit
   fills: a committed, human-reviewed model that every later scan loads, read from the
   base branch.

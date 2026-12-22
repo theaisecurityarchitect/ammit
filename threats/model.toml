@@ -31,8 +31,8 @@ paths = ["src/scan.rs"]
 
 [[component]]
 id = "gate"
-name = "Check, context and output"
-paths = ["src/check.rs", "src/context.rs", "src/output.rs", "src/lib.rs"]
+name = "Check, context, report and output"
+paths = ["src/check.rs", "src/context.rs", "src/output.rs", "src/report.rs", "src/lib.rs"]
 
 [[component]]
 id = "diff"
@@ -423,3 +423,13 @@ assets = ["verdict"]
 status = "mitigated"
 mitigation = "`remaining` says what a protection does not cover; `check` and `context` show it on every run. `ammit diff` treats more trust in an actor, a vanished untrusted actor and a dropped `remaining` as weakening, and names new assumptions."
 remaining = "Ammit cannot know about a gap that nobody wrote down."
+
+[[threat]]
+id = "T-026"
+title = "A hostile threat model puts links, HTML or diagram code into the page from `ammit report`, or the page looks better than the model is"
+stride = ["tampering", "spoofing"]
+severity = "medium"
+components = ["gate"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "Every text from the model is written as plain text, and diagram labels keep only letters, digits and a few signs. Open threats come first, what remains and the result of the check are shown, and the page says that passed does not mean complete."
