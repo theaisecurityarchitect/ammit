@@ -1,5 +1,6 @@
 use ammit::model::{DEFAULT_MODEL_PATH, MAX_MODEL_BYTES, Model};
 use ammit::{check, context, date, diff, git, output, review, scan};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -76,11 +77,11 @@ fn main() -> ExitCode {
     };
     match args.command.as_str() {
         "--version" | "-V" | "version" => {
-            println!("ammit {}", env!("CARGO_PKG_VERSION"));
+            say(concat!("ammit ", env!("CARGO_PKG_VERSION")));
             ExitCode::SUCCESS
         }
         "--help" | "-h" | "help" => {
-            println!("{USAGE}");
+            say(USAGE);
             ExitCode::SUCCESS
         }
         "check" => run_check(&args),
@@ -92,6 +93,19 @@ fn main() -> ExitCode {
             eprintln!("unknown command {other}\n\n{USAGE}");
             ExitCode::from(2)
         }
+    }
+}
+
+/// Prints to standard output. A reader that stops early (`ammit check | head`) is not
+/// a problem, and the exit code stays the verdict. Any other failure to write is one.
+fn say(text: &str) {
+    let mut out = std::io::stdout().lock();
+    match writeln!(out, "{text}").and_then(|()| out.flush()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            eprintln!("ammit: cannot write the output: {e}");
+            std::process::exit(2);
+        }
+        _ => {}
     }
 }
 
@@ -145,7 +159,7 @@ fn run_check(args: &Args) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    println!("{}", text.trim_end());
+    say(text.trim_end());
     if report.failed() {
         ExitCode::from(1)
     } else {
@@ -224,7 +238,7 @@ fn run_diff(args: &Args) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    println!("{}", text.trim_end());
+    say(text.trim_end());
     if report.failed() {
         ExitCode::from(1)
     } else {
@@ -275,7 +289,7 @@ fn run_review(args: &Args) -> ExitCode {
             } else {
                 review::prompt_text(&prompt, reason)
             };
-            println!("{}", out.trim_end());
+            say(out.trim_end());
             ExitCode::SUCCESS
         }
         review::Plan::ClaudeCli => {
@@ -308,7 +322,7 @@ fn show_review(
             } else {
                 review::suggestions_text(&list, name, patch_cut)
             };
-            println!("{}", out.trim_end());
+            say(out.trim_end());
             ExitCode::SUCCESS
         }
         Err(msg) => {
@@ -345,8 +359,8 @@ fn run_context(args: &Args) -> ExitCode {
     let report = check::check(&model, &scanned, date::today());
     let ctx = context::context(&model, &args.paths, &report.evidence);
     match args.format.as_str() {
-        "json" => println!("{}", serde_json::to_string_pretty(&ctx).unwrap_or_default()),
-        _ => print!("{}", context::text(&ctx)),
+        "json" => say(&serde_json::to_string_pretty(&ctx).unwrap_or_default()),
+        _ => say(context::text(&ctx).trim_end()),
     }
     ExitCode::SUCCESS
 }
@@ -365,10 +379,10 @@ fn run_init(args: &Args) -> ExitCode {
     }
     match std::fs::write(&path, ammit::STARTER_MODEL) {
         Ok(()) => {
-            println!(
+            say(&format!(
                 "Wrote {}. Describe your system and its threats there, then run `ammit check`.",
                 path.display()
-            );
+            ));
             ExitCode::SUCCESS
         }
         Err(e) => {

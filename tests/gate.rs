@@ -656,3 +656,20 @@ fn review_via_claude_cli_starts_claude_with_nothing_it_could_act_with() {
     assert_eq!(saw("files"), "");
     assert!(!Path::new(saw("dir").trim()).exists());
 }
+
+#[test]
+fn a_reader_that_stops_early_does_not_change_the_verdict() {
+    let repo = Repo::new();
+    repo.write("threats/model.toml", &model(MITIGATED));
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = Command::new(env!("CARGO_BIN_EXE_ammit"))
+        .args(["check", "--root"])
+        .arg(repo.path())
+        .stdout(writer)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(!err.contains("panicked"), "{err}");
+}
