@@ -12,6 +12,7 @@ pub struct ContextThreat {
     pub severity: String,
     pub status: String,
     pub mitigation: String,
+    pub remaining: String,
     pub components: Vec<String>,
     pub mitigated_at: Vec<String>,
     pub verified_at: Vec<String>,
@@ -48,6 +49,7 @@ pub fn context(model: &Model, paths: &[String], evidence: &HashMap<String, Evide
                 severity: t.severity.to_string(),
                 status: t.status.to_string(),
                 mitigation: t.mitigation.clone(),
+                remaining: t.remaining.clone(),
                 components: t.components.clone(),
                 mitigated_at: e.mitigates,
                 verified_at: e.verifies,
@@ -85,6 +87,9 @@ pub fn text(ctx: &Context) -> String {
         ));
         if !t.mitigation.is_empty() {
             out.push_str(&format!("  Protection: {}\n", t.mitigation));
+        }
+        if !t.remaining.trim().is_empty() {
+            out.push_str(&format!("  Not covered: {}\n", t.remaining.trim()));
         }
         if !t.mitigated_at.is_empty() {
             out.push_str(&format!("  Code: {}\n", t.mitigated_at.join(", ")));

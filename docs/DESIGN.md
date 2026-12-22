@@ -34,14 +34,16 @@ Two jobs, as asked:
 ### 1. The threat model as a file (`threats/model.toml`)
 
 - System, components (with the paths that belong to them), assets, trust boundaries,
-  data flows.
+  actors with how far they are trusted, data flows, assumptions.
 - Threats with a stable ID (`T-001`), STRIDE category, affected components, and a
   status: `open`, `mitigated`, `accepted`, `transferred`.
 - `mitigated` needs evidence: a code marker and a test marker (see below).
+- `remaining` says what a mitigation does not cover. `check` shows it on every run.
 - `accepted` needs a reason, an owner and an expiry date. After the date the threat
   counts as open again.
 - `[[removed]]` records why a threat was taken out (id, reason, owner). `[[reviewed]]`
   records that new files were looked at and need no new threat (paths, reason, owner).
+- How to fill it in, and what a good entry looks like: [STANDARD.md](STANDARD.md).
 - Humans own this file. Ammit and its AI parts may only *propose* changes.
 
 ### 2. Markers in the code
@@ -62,7 +64,7 @@ Plain comments, so they work in every language.
 |---|---|---|
 | `ammit init` | yes | Writes a starter model. |
 | `ammit check` | yes | Fails if a threat has no status, a mitigated threat lacks code or test evidence, an acceptance expired, or a marker names an unknown ID. Warns about source files in no component and components without a threat. Output: text, JSON, SARIF (GitHub code scanning). |
-| `ammit diff --base <ref>` | yes | Reads the model at the base commit through git and compares. Errors in strict mode (`strict_diff`, the default): threat gone, status downgraded, acceptance extended, severity lowered, policy loosened, scan narrowed, marker deleted. Warning: new file in a component without a new threat or a `[[reviewed]]` note. Output: text, JSON, SARIF. |
+| `ammit diff --base <ref>` | yes | Reads the model at the base commit through git and compares. Errors in strict mode (`strict_diff`, the default): threat gone, status downgraded, acceptance extended, severity lowered, policy loosened, scan narrowed, marker deleted, actor trusted more, remaining risk no longer named. Warning: new file in a component without a new threat or a `[[reviewed]]` note. Output: text, JSON, SARIF. |
 | `ammit draft [paths]` | no (AI) | Proposes a first threat model from the code, or additions to an existing one. Lists the files first and sends only with `--via` and a yes. Writes one new file, every threat `open`. Exits 2 if it could not run. |
 | `ammit context <paths>` | yes | Prints the threats and mitigations for those paths, for a human or an agent. |
 | `ammit review --base <ref>` | no (AI) | Builds a prompt from the diff, the diff findings and the threats of the touched components. Prints the prompt, or asks a model: through the installed Claude Code (`--via claude-cli`) or an OpenAI-compatible server such as one running Qwen (`--via openai-api`). Output: a list of suggestions, text or JSON. Exits 0 whatever the reviewer says, 2 if it could not run. Never closes a threat, never edits the model. |
@@ -138,7 +140,11 @@ The full list is `threats/model.toml` in this repository, so Ammit checks itself
 2. [x] `diff`, GitHub Action, pre-commit hooks.
 3. [x] `review` with an optional model call (Claude Code CLI or an OpenAI-compatible server), Claude Code skill, agent and hook.
 4. [x] `draft` with a guided skill, coverage warnings in `check`.
-5. [ ] Use it in other projects. Article and video. Signed releases.
+5. [ ] A standard for threat models.
+   - [x] `docs/STANDARD.md`; actors, flows, assumptions and `remaining` in the format.
+   - [ ] `ammit import` for existing Markdown tables, `ammit report` for reading.
+   - [ ] Reminder when a model was not read for long, overview over several projects.
+6. [ ] Use it in other projects. Article and video. Signed releases.
 
 ## Prior art (checked 2026-12-21)
 

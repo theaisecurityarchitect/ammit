@@ -59,6 +59,77 @@ id = "build"
 name = "Dependencies and CI"
 paths = ["Cargo.toml", "Cargo.lock", "deny.toml", ".github/"]
 
+[[actor]]
+id = "contributor"
+name = "Author of a change"
+trust = "none"
+description = "May be a stranger or a coding agent. Writes code, markers, texts and changes to the model."
+
+[[actor]]
+id = "user"
+name = "Whoever runs Ammit"
+trust = "full"
+description = "Chooses options, environment and approvals."
+
+[[actor]]
+id = "ai-model"
+name = "AI model behind review and draft"
+trust = "none"
+description = "Its answer may be wrong or steered by what it read."
+
+[[actor]]
+id = "local-tools"
+name = "git, curl and claude on the user's computer"
+trust = "full"
+
+[[flow]]
+from = "contributor"
+to = "model"
+data = "threat model as TOML"
+
+[[flow]]
+from = "contributor"
+to = "scanner"
+data = "source files with markers"
+
+[[flow]]
+from = "local-tools"
+to = "diff"
+data = "files and patches of the base commit, written by contributors"
+
+[[flow]]
+from = "user"
+to = "cli"
+data = "options, approvals, server address and API key"
+
+[[flow]]
+from = "review"
+to = "ai-model"
+data = "diff and the threats it touches, only with --via"
+
+[[flow]]
+from = "draft"
+to = "ai-model"
+data = "source files, only with --via and a yes"
+
+[[flow]]
+from = "ai-model"
+to = "review"
+data = "suggestions as JSON"
+
+[[flow]]
+from = "ai-model"
+to = "draft"
+data = "proposed components and threats as JSON"
+
+[[assumption]]
+id = "protected-main"
+text = "The main branch needs a pull request and waits for Ammit's checks. Ammit cannot see whether that is set."
+
+[[assumption]]
+id = "honest-tools"
+text = "git, curl and claude on the user's computer do what their options say."
+
 [[asset]]
 id = "verdict"
 name = "The check's verdict"
@@ -307,7 +378,8 @@ severity = "high"
 components = ["draft", "cli"]
 assets = ["model-content", "api-key"]
 status = "mitigated"
-mitigation = "Nothing is sent without --via. Ammit shows every file and its size first and waits for a yes; without a terminal it needs --yes. It reads only files git tracks, no links, and leaves out files whose name or content looks like a secret. One request holds at most 400 KB. The secret check knows common patterns only, so the list still needs a look."
+mitigation = "Nothing is sent without --via. Ammit shows every file and its size first and waits for a yes; without a terminal it needs --yes. It reads only files git tracks, no links, and leaves out files whose name or content looks like a secret. One request holds at most 400 KB."
+remaining = "The secret check knows common patterns only. A person has to read the list."
 
 [[threat]]
 id = "T-022"
@@ -327,7 +399,8 @@ severity = "medium"
 components = ["draft", "integrations"]
 assets = ["verdict"]
 status = "mitigated"
-mitigation = "Every threat starts as open, so `ammit check` fails until a person has decided. The summary lists what was dropped, components and STRIDE categories without a threat, and files the model did not see, and says that the draft can be wrong. The skill leaves every decision to the user. Nobody can check by program that a draft is complete."
+mitigation = "Every threat starts as open, so `ammit check` fails until a person has decided. The summary lists what was dropped, components and STRIDE categories without a threat, and files the model did not see, and says that the draft can be wrong. The skill leaves every decision to the user."
+remaining = "No program can tell whether a draft is complete. A quote proves that a line exists, not that the threat is real."
 
 [[threat]]
 id = "T-024"
@@ -337,4 +410,16 @@ severity = "medium"
 components = ["gate"]
 assets = ["verdict"]
 status = "mitigated"
-mitigation = "`ammit check` warns about source files that belong to no component and about components without a threat. A [[reviewed]] note with a reason silences it. It is a warning, not an error, and it goes by file endings."
+mitigation = "`ammit check` warns about source files that belong to no component and about components without a threat. A [[reviewed]] note with a reason silences it."
+remaining = "It is a warning, not an error, and it goes by file endings."
+
+[[threat]]
+id = "T-025"
+title = "A threat model promises more than holds: a known gap, a trusted party or an assumption is not visible, or a change hides it"
+stride = ["repudiation", "tampering"]
+severity = "medium"
+components = ["gate", "diff"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "`remaining` says what a protection does not cover; `check` and `context` show it on every run. `ammit diff` treats more trust in an actor, a vanished untrusted actor and a dropped `remaining` as weakening, and names new assumptions."
+remaining = "Ammit cannot know about a gap that nobody wrote down."

@@ -262,6 +262,33 @@ pub fn check(model: &Model, scan: &ScanResult, today: i64) -> Report {
         }
     }
 
+    // ammit: mitigates T-025 (what a protection leaves open is shown on every run)
+    for t in &model.threats {
+        let left = t.remaining.trim();
+        if left.is_empty() {
+            continue;
+        }
+        findings.push(
+            if t.status == Status::Mitigated {
+                Finding::new(
+                    "risk-remains",
+                    Level::Note,
+                    format!("{} is mitigated, but this remains: {left}", t.id),
+                )
+            } else {
+                Finding::new(
+                    "remaining-without-mitigation",
+                    Level::Warning,
+                    format!(
+                        "{} has `remaining`, but its status is {}; it belongs to a mitigated threat",
+                        t.id, t.status
+                    ),
+                )
+            }
+            .threat(&t.id),
+        );
+    }
+
     for c in &model.components {
         let has_files = scan
             .files
@@ -409,6 +436,40 @@ fn check_structure(model: &Model, findings: &mut Vec<Finding>) {
                     format!("boundary `{}` names unknown component `{side}`", b.id),
                 ));
             }
+        }
+    }
+    for a in &model.actors {
+        // One name space, so that a flow's ends are never ambiguous.
+        if !seen.insert(a.id.as_str()) {
+            findings.push(Finding::new(
+                "duplicate-actor",
+                Level::Error,
+                format!("`{}` names an actor and something else", a.id),
+            ));
+        }
+    }
+    for f in &model.flows {
+        for end in [&f.from, &f.to] {
+            if !seen.contains(end.as_str()) {
+                findings.push(Finding::new(
+                    "unknown-flow-end",
+                    Level::Error,
+                    format!(
+                        "the flow from `{}` to `{}` names `{end}`, which is no component and no actor",
+                        f.from, f.to
+                    ),
+                ));
+            }
+        }
+    }
+    let mut assumed = HashSet::new();
+    for a in &model.assumptions {
+        if !assumed.insert(a.id.as_str()) {
+            findings.push(Finding::new(
+                "duplicate-assumption",
+                Level::Error,
+                format!("assumption `{}` appears twice", a.id),
+            ));
         }
     }
 

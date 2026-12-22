@@ -7,7 +7,7 @@
 
 use crate::check::{Finding, Level};
 use crate::date;
-use crate::model::{Model, Status, is_valid_id, path_matches};
+use crate::model::{Model, Status, Trust, is_valid_id, path_matches};
 use crate::scan::{Kind, Marker};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -46,9 +46,11 @@ const WEAKENING: &[&str] = &[
     "marker-removed",
     "policy-weakened",
     "scan-narrowed",
+    "trust-raised",
+    "remaining-dropped",
 ];
 
-/// The word that approves a looser `[policy]` or `[scan]` section.
+/// The word that approves a looser `[policy]` or `[scan]` section or more trust.
 const POLICY: &str = "policy";
 
 /// Reads `--approved`: threat IDs and the word `policy`, separated by commas or spaces.
@@ -216,6 +218,51 @@ pub fn compare(
         }
     }
 
+    // ammit: mitigates T-025 (more trust and a vanished remaining risk count as weakening)
+    for old in &base.threats {
+        if let Some(new) = head.threat(&old.id)
+            && new.status == Status::Mitigated
+            && !old.remaining.trim().is_empty()
+            && new.remaining.trim().is_empty()
+        {
+            findings.push(
+                Finding::new(
+                    "remaining-dropped",
+                    Level::Warning,
+                    format!(
+                        "{} no longer says what remains (before: {})",
+                        old.id,
+                        old.remaining.trim()
+                    ),
+                )
+                .threat(&old.id),
+            );
+        }
+    }
+    for old in base.actors.iter().filter(|a| a.trust < Trust::Full) {
+        let message = match head.actors.iter().find(|a| a.id == old.id) {
+            Some(new) if new.trust > old.trust => format!(
+                "the trust in `{}` went from {} to {}",
+                old.id, old.trust, new.trust
+            ),
+            None => format!(
+                "the actor `{}` (trust: {}) is gone from the threat model",
+                old.id, old.trust
+            ),
+            Some(_) => continue,
+        };
+        findings.push(Finding::new("trust-raised", Level::Warning, message));
+    }
+    for new in &head.assumptions {
+        if !base.assumptions.iter().any(|a| a.text == new.text) {
+            findings.push(Finding::new(
+                "assumption-new",
+                Level::Note,
+                format!("new or changed assumption `{}`: {}", new.id, new.text),
+            ));
+        }
+    }
+
     let (old, new) = (&base.policy, &head.policy);
     if new.fail_on_open > old.fail_on_open
         || (old.require_test_evidence && !new.require_test_evidence)
@@ -363,6 +410,47 @@ paths = ["src/"]
     }
 
     const MITIGATED: &str = "status = \"mitigated\"\nmitigation = \"m\"";
+
+    #[test] // ammit: verifies T-025
+    fn more_trust_and_a_vanished_remaining_risk_need_approval() {
+        let body = |trust: &str, rest: &str| {
+            format!(
+                "[[actor]]\nid = \"web\"\nname = \"Web\"\ntrust = \"{trust}\"\n{}",
+                threat("T-001", &format!("{MITIGATED}\n{rest}"))
+            )
+        };
+        let base = body("none", "remaining = \"no rate limit\"");
+        let none = Changes::default();
+        assert!(rules(&base, &base, &none).is_empty());
+        let quiet = body("full", "");
+        assert_eq!(
+            rules(&base, &quiet, &none),
+            vec![
+                ("trust-raised", Level::Warning),
+                ("remaining-dropped", Level::Warning)
+            ]
+        );
+        let gone = threat("T-001", &format!("{MITIGATED}\nremaining = \"x\""));
+        assert_eq!(
+            rules(&base, &gone, &none),
+            vec![("trust-raised", Level::Warning)]
+        );
+        let strict = |approved: &[String]| {
+            compare(Some(&model(&base)), &model(&quiet), &none, approved)
+                .iter()
+                .filter(|f| f.level == Level::Error)
+                .count()
+        };
+        assert_eq!(strict(&[]), 2);
+        assert_eq!(strict(&["T-001".into(), "policy".into()]), 0);
+        // Less trust, and saying more about what is left, is always fine.
+        assert!(rules(&quiet, &base, &none).is_empty());
+        let more = format!("{base}\n[[assumption]]\nid = \"a\"\ntext = \"t\"\n");
+        assert_eq!(
+            rules(&base, &more, &none),
+            vec![("assumption-new", Level::Note)]
+        );
+    }
 
     #[test] // ammit: verifies T-001
     fn a_vanished_threat_is_an_error_unless_a_reason_is_recorded() {

@@ -24,6 +24,21 @@ paths = ["src/"]
 id = "user-data"
 name = "User data"
 
+[[actor]]
+id = "visitor"
+name = "Anyone on the internet"
+trust = "none"                # none, partial or full
+
+[[flow]]
+from = "visitor"              # an actor or a component
+to = "api"
+data = "requests"
+
+# Something that has to be true, although nothing here checks it:
+#   [[assumption]]
+#   id = "tls"
+#   text = "The proxy in front of the API ends TLS."
+
 [[boundary]]
 id = "internet"
 name = "Requests from the internet"
@@ -32,6 +47,7 @@ between = ["api"]
 # Statuses: open, mitigated, accepted, transferred.
 # Mark the code that protects:   // ammit: mitigates T-001
 # Mark the test that checks it:  // ammit: verifies T-001
+# If a protection does not cover everything, say so with `remaining = "..."`.
 [[threat]]
 id = "T-001"
 title = "Someone calls the API without logging in"

@@ -52,6 +52,12 @@ model [propose a first draft](#a-first-threat-model-ammit-draft).
 
 Exit codes: 0 passed, 1 `check` or `diff` found errors, 2 Ammit could not run.
 
+## The standard
+
+[docs/STANDARD.md](docs/STANDARD.md) says how we do threat models: what one holds, where
+it lives, what a good entry looks like, how to make one and how it stays true. Ammit
+enforces the parts a program can check.
+
 ## A first threat model: `ammit draft`
 
 ```sh
@@ -95,6 +101,7 @@ with git and compares.
 | A threat is gone | error |
 | A status got weaker, for example from `mitigated` to `accepted` | error |
 | An acceptance was extended or a severity lowered | error |
+| An actor is trusted more or gone, or a `remaining` risk is no longer named | error |
 | `[policy]` was loosened, or `[scan]` leaves out more files | error |
 | A marker was deleted from the changed files | error |
 | A new file in a component, with no new threat and no `[[reviewed]]` note | warning |

@@ -26,6 +26,15 @@ pub struct Model {
     pub assets: Vec<Asset>,
     #[serde(default, rename = "boundary")]
     pub boundaries: Vec<Boundary>,
+    /// People, programs and data outside the system, and how far they are trusted.
+    #[serde(default, rename = "actor")]
+    pub actors: Vec<Actor>,
+    /// What travels between components and actors.
+    #[serde(default, rename = "flow")]
+    pub flows: Vec<Flow>,
+    /// What has to be true for the protections to hold, but is not checked here.
+    #[serde(default, rename = "assumption")]
+    pub assumptions: Vec<Assumption>,
     #[serde(default, rename = "threat")]
     pub threats: Vec<Threat>,
     /// Threats that were taken out of the model on purpose, with the reason.
@@ -142,6 +151,55 @@ pub struct Boundary {
     pub between: Vec<String>,
 }
 
+/// Someone or something outside the system that sends to it or gets something from it.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Actor {
+    pub id: String,
+    pub name: String,
+    pub trust: Trust,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// How far an actor is trusted. The order matters: `ammit diff` reports when it rises.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Trust {
+    /// May be hostile. Everything it sends is checked.
+    None,
+    /// Trusted for some things; the description says which.
+    Partial,
+    /// Can do harm if it wants to, and nothing here stops it.
+    Full,
+}
+
+impl fmt::Display for Trust {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Trust::None => "none",
+            Trust::Partial => "partial",
+            Trust::Full => "full",
+        })
+    }
+}
+
+/// Data that travels from one component or actor to another.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flow {
+    pub from: String,
+    pub to: String,
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Assumption {
+    pub id: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Threat {
@@ -160,6 +218,9 @@ pub struct Threat {
     /// How the threat is mitigated (for `mitigated`).
     #[serde(default)]
     pub mitigation: String,
+    /// What the mitigation does not cover. Empty means: nothing is known to be left.
+    #[serde(default)]
+    pub remaining: String,
     /// Why the risk is accepted or transferred.
     #[serde(default)]
     pub reason: String,

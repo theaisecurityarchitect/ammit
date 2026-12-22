@@ -969,3 +969,29 @@ fn draft_sends_only_listed_files_after_a_yes_and_never_overwrites() {
     assert!(!sent.exists());
     assert_eq!(fs::read_to_string(&model_file).unwrap(), first);
 }
+
+// ammit: verifies T-025
+#[test]
+fn check_shows_what_a_protection_leaves_open_and_refuses_loose_ends() {
+    let r = Repo::new();
+    let extra = "remaining = \"No limit per sender.\"\n[[actor]]\nid = \"web\"\nname = \"Web\"\ntrust = \"none\"\n[[flow]]\nfrom = \"web\"\nto = \"api\"\ndata = \"orders\"\n[[assumption]]\nid = \"tls\"\ntext = \"The proxy ends TLS.\"\n";
+    r.write("threats/model.toml", &model(&format!("{MITIGATED}{extra}")))
+        .write(
+            "src/lib.rs",
+            &format!("// {}\n", mark("mitigates", "T-001")),
+        )
+        .write("tests/t.rs", &format!("// {}\n", mark("verifies", "T-001")));
+    let (code, out) = run(&r, &["check"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("T-001 is mitigated, but this remains: No limit per sender."),
+        "{out}"
+    );
+    let (_, out) = run(&r, &["context", "src/lib.rs"]);
+    assert!(out.contains("Not covered: No limit per sender."), "{out}");
+    let loose = extra.replace("to = \"api\"", "to = \"apii\"");
+    r.write("threats/model.toml", &model(&format!("{MITIGATED}{loose}")));
+    let (code, out) = run(&r, &["check"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("unknown-flow-end"), "{out}");
+}
