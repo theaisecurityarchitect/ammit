@@ -18,6 +18,10 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --locked
+      - name: The oldest supported Rust still works
+        run: |
+          rustup toolchain install 1.88 --profile minimal --no-self-update
+          cargo +1.88 check --locked --all-targets
       - name: Ammit checks itself
         run: cargo run --locked --quiet -- check
 
