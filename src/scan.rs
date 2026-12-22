@@ -157,7 +157,7 @@ fn parse_marker(after: &str, file: &str, line: usize, out: &mut ScanResult) {
             out.malformed.push(Malformed {
                 file: file.into(),
                 line,
-                text: after.trim().into(),
+                text: excerpt(after),
             });
             return;
         }
@@ -180,9 +180,25 @@ fn parse_marker(after: &str, file: &str, line: usize, out: &mut ScanResult) {
         out.malformed.push(Malformed {
             file: file.into(),
             line,
-            text: after.trim().into(),
+            text: excerpt(after),
         });
     }
+}
+
+/// The start of a marker Ammit cannot read. The rest of the line may be megabytes of
+/// generated text, or hold characters that confuse a terminal.
+fn excerpt(text: &str) -> String {
+    const MAX_CHARS: usize = 80;
+    let text = text.trim();
+    let mut short: String = text
+        .chars()
+        .take(MAX_CHARS)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if text.chars().nth(MAX_CHARS).is_some() {
+        short.push_str("...");
+    }
+    short
 }
 
 #[cfg(test)]
@@ -231,5 +247,19 @@ mod tests {
         let r = markers("// ammit\u{3a} mitigate T-001\n// ammit\u{3a} verifies\n");
         assert!(r.markers.is_empty());
         assert_eq!(r.malformed.len(), 2);
+    }
+
+    #[test]
+    fn an_unreadable_marker_is_quoted_only_in_part() {
+        let mut out = ScanResult::default();
+        let line = format!(
+            "// ammit{} nonsense \u{1b}[31m {}",
+            ':',
+            "x".repeat(100_000)
+        );
+        scan_text(&line, "a.js", &mut out);
+        let text = &out.malformed[0].text;
+        assert!(text.starts_with("nonsense"), "{text}");
+        assert!(text.chars().count() <= 83 && !text.contains('\u{1b}'));
     }
 }
