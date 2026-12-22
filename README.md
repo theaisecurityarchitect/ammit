@@ -33,7 +33,7 @@ answer on every run. The standard build contains no network code.
 | `ammit check [--format text\|json\|sarif]` | The gate. Exit code 1 on errors. SARIF works with GitHub code scanning. |
 | `ammit diff --base REF [--format text\|json\|sarif]` | Compares with the threat model at a git commit. Shows what the change weakens. |
 | `ammit context PATH...` | Lists the threats and protections for the files you are about to change. Useful for people and for coding agents. |
-| `ammit review --base REF [--via claude-cli \| --prompt-only]` | Writes a prompt for an AI reviewer, or asks Claude for suggestions. Never changes an exit code. |
+| `ammit review --base REF [--via claude-cli\|openai-api \| --prompt-only]` | Writes a prompt for an AI reviewer, or asks a model for suggestions. Never changes an exit code. |
 
 Exit codes: 0 passed, 1 `check` or `diff` found errors, 2 Ammit could not run.
 
@@ -90,6 +90,9 @@ jobs:
           upload-sarif: ${{ github.event.pull_request.head.repo.fork != true }}
 ```
 
+In a private repository without GitHub code scanning, set `upload-sarif: false`. The
+results are still in the job's log.
+
 Inputs: `root` (default `.`), `base` (default: the pull request's base commit) and
 `upload-sarif` (default `true`). The action needs no secrets. Pin it to a full commit
 hash. See [.github/workflows/ammit.yml](.github/workflows/ammit.yml) for the workflow
@@ -113,10 +116,19 @@ change adds that the model lacks, and markers that look wrong.
   `claude` is set up with a key. Ammit starts `claude` with all tools, MCP servers,
   settings, hooks and file attachments switched off, in an empty folder. You need a
   recent version (tested with 2.1.355); an older one stops with an error.
-- Built with `cargo build --features claude-api`, Ammit asks the Claude API directly
-  when `ANTHROPIC_API_KEY` is set.
+- `ammit review --base main --via openai-api` asks any server that speaks the OpenAI
+  chat format, for example Qwen on your own machine or network:
+
+  ```sh
+  export AMMIT_REVIEW_URL=http://127.0.0.1:8000/v1
+  export AMMIT_REVIEW_MODEL=qwen3          # the server's name for the model
+  export AMMIT_REVIEW_API_KEY=...          # only if the server wants a key
+  ```
+
+  `curl` does the sending. Plain `http://` works only for localhost and private network
+  addresses; there, code and key travel unencrypted through your network.
 - `--prompt-only` never sends anything. `AMMIT_REVIEW_MODEL` picks the model (default
-  `claude-opus-5-6`). That model needs 30-day data retention; if your organization has
+  for `claude-cli`: `claude-opus-5-6`). That model needs 30-day data retention; if your organization has
   zero data retention, set `claude-opus-5-5`.
 - Every `@` from the repository appears as `(at)` in the prompt. Claude Code attaches
   the file behind an `@path`, so a hostile diff could otherwise pull in private files.

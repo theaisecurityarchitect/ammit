@@ -1,5 +1,5 @@
 use ammit::model::{DEFAULT_MODEL_PATH, MAX_MODEL_BYTES, Model};
-use ammit::{check, context, date, diff, git, output, review, scan};
+use ammit::{check, context, date, diff, git, openai_api, output, review, scan};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -11,15 +11,16 @@ Usage:
   ammit check   [--root DIR] [--model FILE] [--format text|json|sarif]
   ammit diff    --base REF [--root DIR] [--model FILE] [--format text|json|sarif]
   ammit review  --base REF [--root DIR] [--model FILE] [--format text|json]
-                [--via claude-cli | --prompt-only]
+                [--via claude-cli|openai-api | --prompt-only]
   ammit context [--root DIR] [--model FILE] [--format text|json] PATH...
   ammit init    [--root DIR]
   ammit --version
 
 `diff` compares with the threat model at a git commit and reports what the change
 weakens. `review` writes a prompt for an AI reviewer and sends nothing by itself.
-With `--via claude-cli` it asks through your installed Claude Code (`claude`). Built
-with the `claude-api` feature, it asks the Claude API when ANTHROPIC_API_KEY is set.
+`--via claude-cli` asks through your installed Claude Code. `--via openai-api` asks
+an OpenAI-compatible server (for example with Qwen) through `curl`; it needs
+AMMIT_REVIEW_URL and AMMIT_REVIEW_MODEL, and AMMIT_REVIEW_API_KEY if there is a key.
 The reviewer only suggests; it never changes an exit code.
 
 Exit codes: 0 passed, 1 check or diff found errors, 2 Ammit could not run.";
@@ -31,7 +32,7 @@ struct Args {
     format: String,
     base: Option<String>,
     prompt_only: bool,
-    via_claude_cli: bool,
+    via: Option<review::Via>,
     paths: Vec<String>,
 }
 
@@ -45,7 +46,7 @@ fn parse_args() -> Result<Args, String> {
         format: "text".into(),
         base: None,
         prompt_only: false,
-        via_claude_cli: false,
+        via: None,
         paths: Vec::new(),
     };
     while let Some(a) = it.next() {
@@ -56,8 +57,9 @@ fn parse_args() -> Result<Args, String> {
             "--base" => args.base = Some(it.next().ok_or("--base needs a git ref")?),
             "--prompt-only" => args.prompt_only = true,
             "--via" => match it.next().as_deref() {
-                Some("claude-cli") => args.via_claude_cli = true,
-                _ => return Err("--via needs claude-cli".into()),
+                Some("claude-cli") => args.via = Some(review::Via::ClaudeCli),
+                Some("openai-api") => args.via = Some(review::Via::OpenAiApi),
+                _ => return Err("--via needs claude-cli or openai-api".into()),
             },
             "--" => args.paths.extend(it.by_ref()),
             s if s.starts_with("--") => return Err(format!("unknown option {s}\n\n{USAGE}")),
@@ -262,7 +264,13 @@ fn run_review(args: &Args) -> ExitCode {
         let (patch, patch_cut) =
             git::patch(&args.root, &commit, review::MAX_PATCH_BYTES).map_err(|e| e.to_string())?;
         let checked = check::check(&model, &scanned, date::today());
-        let name = review::model_name(std::env::var("AMMIT_REVIEW_MODEL").ok().as_deref())?;
+        let wanted = env_text("AMMIT_REVIEW_MODEL");
+        if args.via == Some(review::Via::OpenAiApi) && wanted.is_none() {
+            return Err(
+                "--via openai-api needs AMMIT_REVIEW_MODEL, the server's name for the model".into(),
+            );
+        }
+        let name = review::model_name(wanted.as_deref())?;
         let input = review::ReviewInput {
             system_name: model.system.name.clone(),
             base: report.base.clone(),
@@ -281,8 +289,7 @@ fn run_review(args: &Args) -> ExitCode {
         }
     };
     let prompt = review::build_prompt(&input);
-    let key_is_set = std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|k| !k.is_empty());
-    match review::plan(args.prompt_only, args.via_claude_cli, key_is_set) {
+    match review::plan(args.prompt_only, args.via) {
         review::Plan::PromptOnly(reason) => {
             let out = if json {
                 review::prompt_json(&prompt, reason, &name, input.patch_cut)
@@ -292,13 +299,30 @@ fn run_review(args: &Args) -> ExitCode {
             say(out.trim_end());
             ExitCode::SUCCESS
         }
-        review::Plan::ClaudeCli => {
+        review::Plan::Send(review::Via::ClaudeCli) => {
             announce(&prompt, &name, "Claude through the `claude` command");
             let answer = ammit::claude_cli::ask(&prompt, &name);
             show_review(answer, &name, input.patch_cut, json)
         }
-        review::Plan::Api => send_to_api(&prompt, &name, input.patch_cut, json),
+        review::Plan::Send(review::Via::OpenAiApi) => {
+            let (url, key) = (
+                env_text("AMMIT_REVIEW_URL"),
+                env_text("AMMIT_REVIEW_API_KEY"),
+            );
+            let answer = openai_api::Server::from_values(url.as_deref(), key.as_deref()).and_then(
+                |server| {
+                    announce(&prompt, &name, &server.describe());
+                    openai_api::ask(&prompt, &name, &server)
+                },
+            );
+            show_review(answer, &name, input.patch_cut, json)
+        }
     }
+}
+
+/// An environment variable, if it is set and not empty.
+fn env_text(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
 /// Says on stderr what is about to leave the machine.
@@ -330,18 +354,6 @@ fn show_review(
             ExitCode::from(2)
         }
     }
-}
-
-#[cfg(feature = "claude-api")]
-fn send_to_api(prompt: &review::Prompt, name: &str, patch_cut: bool, json: bool) -> ExitCode {
-    announce(prompt, name, "the Claude API");
-    show_review(ammit::claude::ask(prompt, name), name, patch_cut, json)
-}
-
-#[cfg(not(feature = "claude-api"))]
-fn send_to_api(_: &review::Prompt, _: &str, _: bool, _: bool) -> ExitCode {
-    // `review::plan` never chooses the API in a build without the API client.
-    ExitCode::from(2)
 }
 
 fn run_context(args: &Args) -> ExitCode {

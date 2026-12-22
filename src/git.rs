@@ -1,5 +1,5 @@
-//! Read-only `git` calls. (The only other program Ammit starts is `claude`, in
-//! `claude_cli.rs`, when the user asks for it.)
+//! Read-only `git` calls. (The only other programs Ammit starts are `claude`
+//! and `curl`, in `child.rs`, when the user asks `review` to send its prompt.)
 //!
 //! Every call uses `std::process::Command` with a fixed list of arguments. There is
 //! no shell, so nothing in a ref name or a file name is ever interpreted. A ref given

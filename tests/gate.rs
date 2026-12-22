@@ -523,23 +523,116 @@ fn review_prints_the_prompt_and_only_the_touched_part_of_the_model() {
 }
 
 // ammit: verifies T-014
-#[cfg(not(feature = "claude-api"))]
 #[test]
-fn the_standard_build_sends_nothing_even_with_a_key_and_never_prints_it() {
+fn a_key_and_an_address_in_the_environment_alone_send_nothing() {
     let repo = review_repo();
     repo.write("src/lib.rs", "fn verify() { changed(); }\n");
     let out = Command::new(env!("CARGO_BIN_EXE_ammit"))
         .args(["review", "--base", "HEAD", "--root"])
         .arg(repo.path())
-        .env("ANTHROPIC_API_KEY", "sk-ant-test-not-a-real-key")
+        .env("AMMIT_REVIEW_API_KEY", "not-a-real-key")
+        .env("AMMIT_REVIEW_URL", "http://127.0.0.1:9/v1")
         .output()
         .unwrap();
     let text =
         String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("Nothing was sent"), "{text}");
-    assert!(text.contains("no network code"), "{text}");
-    assert!(!text.contains("sk-ant-test"), "{text}");
+    assert!(!text.contains("not-a-real-key"), "{text}");
+}
+
+/// Answers one HTTP request on a local port and returns what was sent.
+fn serve_once(reply: String) -> (u16, std::thread::JoinHandle<String>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut seen = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            let text = String::from_utf8_lossy(&seen).to_string();
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let length: usize = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse().unwrap())
+                    })
+                    .unwrap_or(0);
+                if body.len() >= length {
+                    break;
+                }
+            }
+            let n = stream.read(&mut buf).unwrap();
+            assert!(n > 0, "the request ended early");
+            seen.extend_from_slice(&buf[..n]);
+        }
+        stream.write_all(reply.as_bytes()).unwrap();
+        String::from_utf8_lossy(&seen).to_string()
+    });
+    (port, handle)
+}
+
+fn review_via_api(repo: &Repo, port: u16) -> (Option<i32>, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_ammit"))
+        .args(["review", "--base", "HEAD", "--via", "openai-api", "--root"])
+        .arg(repo.path())
+        .env("AMMIT_REVIEW_API_KEY", "not-a-real-key")
+        .env("AMMIT_REVIEW_MODEL", "qwen-test")
+        .env("AMMIT_REVIEW_URL", format!("http://127.0.0.1:{port}/v1"))
+        // A proxy must not see local traffic.
+        .env("http_proxy", "http://127.0.0.1:9")
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.code(), text)
+}
+
+// ammit: verifies T-014, T-019
+#[test]
+fn review_via_openai_api_asks_the_named_server_only() {
+    let repo = review_repo();
+    repo.write("src/lib.rs", "fn verify() { changed(); } // @/etc/hosts\n");
+    let body = r#"{"choices":[{"message":{"content":"{\"suggestions\":[{\"kind\":\"other\",\"title\":\"Look here\"}]}"},"finish_reason":"stop"}]}"#;
+    let (port, server) = serve_once(format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    ));
+    let (code, text) = review_via_api(&repo, port);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("Look here"), "{text}");
+    assert!(text.contains("not encrypted"), "{text}");
+    assert!(!text.contains("not-a-real-key"), "{text}");
+    let request = server.join().unwrap();
+    assert!(
+        request.starts_with("POST /v1/chat/completions "),
+        "{request}"
+    );
+    assert!(
+        request.contains("Authorization: Bearer not-a-real-key\r\n"),
+        "{request}"
+    );
+    let sent: serde_json::Value =
+        serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(sent["model"], "qwen-test");
+    assert!(sent.get("tools").is_none());
+    let user = sent["messages"][1]["content"].as_str().unwrap();
+    assert!(user.contains("changed()") && !user.contains('@'), "{user}");
+
+    // A redirect is not followed, and an echoed key is not printed.
+    let echo = "wrong key: not-a-real-key";
+    let (port, server) = serve_once(format!(
+        "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:9/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{echo}",
+        echo.len()
+    ));
+    let (code, text) = review_via_api(&repo, port);
+    server.join().unwrap();
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("status 307"), "{text}");
+    assert!(!text.contains("not-a-real-key"), "{text}");
 }
 
 // ammit: verifies T-008
@@ -614,7 +707,6 @@ fn review_via_claude_cli_starts_claude_with_nothing_it_could_act_with() {
             .arg(repo.path())
             .args(extra)
             .env("PATH", &path)
-            .env_remove("ANTHROPIC_API_KEY")
             .env_remove("AMMIT_REVIEW_MODEL")
             .output()
             .unwrap();

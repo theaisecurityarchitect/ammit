@@ -40,8 +40,8 @@ paths = ["src/diff.rs", "src/git.rs"]
 
 [[component]]
 id = "review"
-name = "AI reviewer: prompt, answer parsing, and the two ways to ask Claude"
-paths = ["src/review.rs", "src/claude.rs", "src/claude_cli.rs"]
+name = "AI reviewer: prompt, answer parsing, and the two ways to ask a model"
+paths = ["src/review.rs", "src/child.rs", "src/claude_cli.rs", "src/openai_api.rs"]
 
 [[component]]
 id = "integrations"
@@ -60,8 +60,8 @@ description = "Teams merge code because Ammit said PASSED. A wrong PASSED is the
 
 [[asset]]
 id = "api-key"
-name = "The user's Claude API key"
-description = "Read from ANTHROPIC_API_KEY when the optional reviewer call is used."
+name = "The user's key for a model server"
+description = "Read from AMMIT_REVIEW_API_KEY when the optional reviewer call is used."
 
 [[asset]]
 id = "model-content"
@@ -161,7 +161,7 @@ stride = ["tampering", "elevation-of-privilege"]
 severity = "high"
 components = ["build"]
 status = "mitigated"
-mitigation = "The standard build has three direct dependencies and no network code. The API client and its TLS stack are only built with the optional `claude-api` feature. cargo-deny checks advisories, licences and sources for all features on every change; Cargo.lock is committed."
+mitigation = "Ammit has three direct dependencies and no network code; `review` sends through the user's own `claude` or `curl`. cargo-deny checks advisories, licences and sources on every change; Cargo.lock is committed."
 
 [[threat]]
 id = "T-008"
@@ -230,7 +230,7 @@ severity = "high"
 components = ["review", "cli"]
 assets = ["model-content", "api-key"]
 status = "mitigated"
-mitigation = "Nothing is sent by default. The standard build sends only when the user names --via claude-cli. With the `claude-api` feature, a request is also made when ANTHROPIC_API_KEY is set. --prompt-only always wins, and Ammit says on stderr what it sends and where. Only threats of the components the change touches are included. The key is read from the environment and never printed."
+mitigation = "Nothing is sent by default. Ammit sends only when the user names --via on the command line; a key in the environment is not enough. --prompt-only always wins, and Ammit says on stderr what it sends and where. Only threats of the components the change touches are included. The server address comes from the environment, never from the repository, and plain http is refused outside the local network. The key is read from the environment and never printed."
 
 [[threat]]
 id = "T-015"
@@ -266,9 +266,19 @@ mitigation = "`claude` is started without a shell, with no tools, no MCP servers
 
 [[threat]]
 id = "T-018"
-title = "The `claude` command hangs or prints without end and blocks Ammit"
+title = "The `claude` command or a model server hangs or answers without end and blocks Ammit"
 stride = ["denial-of-service"]
 severity = "low"
 components = ["review"]
 status = "mitigated"
 mitigation = "Ammit waits at most 15 minutes and reads at most 4 MB, then ends the program."
+
+[[threat]]
+id = "T-019"
+title = "The `curl` call for `ammit review --via openai-api` leaks the key or is bent to another address or file"
+stride = ["information-disclosure", "tampering"]
+severity = "high"
+components = ["review"]
+assets = ["api-key", "model-content"]
+status = "mitigated"
+mitigation = "`curl` runs without a shell and without its config file, follows no redirects and speaks only http and https. The key goes in over standard input, so no process list or file shows it, and a key that could add lines to curl's config is refused. Repository text is only in the request body, a file in a private folder that is deleted afterwards. Local addresses never go through a proxy."

@@ -6,14 +6,14 @@
 //! every run.
 
 pub mod check;
-#[cfg(feature = "claude-api")]
-pub mod claude;
+mod child;
 pub mod claude_cli;
 pub mod context;
 pub mod date;
 pub mod diff;
 pub mod git;
 pub mod model;
+pub mod openai_api;
 pub mod output;
 pub mod review;
 pub mod scan;

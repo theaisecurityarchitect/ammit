@@ -64,7 +64,7 @@ Plain comments, so they work in every language.
 | `ammit check` | yes | Fails if a threat has no status, a mitigated threat lacks code or test evidence, an acceptance expired, or a marker names an unknown ID. Output: text, JSON, SARIF (GitHub code scanning). |
 | `ammit diff --base <ref>` | yes | Reads the model at the base commit through git and compares. Error: a threat is gone without a `[[removed]]` reason. Warnings: status downgraded, acceptance extended, severity lowered, policy loosened, marker deleted, new file in a component without a new threat or a `[[reviewed]]` note. Output: text, JSON, SARIF. |
 | `ammit context <paths>` | yes | Prints the threats and mitigations for those paths, for a human or an agent. |
-| `ammit review --base <ref>` | no (AI) | Builds a prompt from the diff, the diff findings and the threats of the touched components. Prints the prompt, or asks Claude: through the installed Claude Code (`--via claude-cli`) or through the API (optional `claude-api` feature, `ANTHROPIC_API_KEY`). Output: a list of suggestions, text or JSON. Exits 0 whatever the reviewer says, 2 if it could not run. Never closes a threat, never edits the model. |
+| `ammit review --base <ref>` | no (AI) | Builds a prompt from the diff, the diff findings and the threats of the touched components. Prints the prompt, or asks a model: through the installed Claude Code (`--via claude-cli`) or an OpenAI-compatible server such as one running Qwen (`--via openai-api`). Output: a list of suggestions, text or JSON. Exits 0 whatever the reviewer says, 2 if it could not run. Never closes a threat, never edits the model. |
 
 How `diff` calls git: `std::process::Command` with fixed arguments, no shell. The ref
 is checked (no leading `-`, no range, few characters), resolved once behind
@@ -73,8 +73,10 @@ git has a byte limit.
 
 How `review` keeps the reviewer harmless: no tools in the request, no write access,
 repository text fenced as data, the answer parsed strictly into a bounded list, and
-no exit code depends on it. The network code is only compiled with the `claude-api`
-feature.
+no exit code depends on it. Ammit has no network code: `claude` or the system's
+`curl` does the sending, and only when `--via` names it. `curl` gets the key over
+standard input, ignores its config file and follows no redirects. The server address
+comes from the environment, never from the repository.
 
 With `--via claude-cli`, Ammit starts the user's `claude` command. That program can
 normally edit files and run commands, so it gets no tools, no MCP servers, no settings,
@@ -104,7 +106,7 @@ never be the only check.
 | A pull request edits the model to hide its own problem. | `ammit diff` reads the model from the base commit; a threat cannot vanish without a recorded reason; model changes need a code owner's approval. | A code owner who approves carelessly. Downgrades are warnings, not errors. |
 | Prompt injection in the diff, comments or model text steers the AI reviewer. | The AI reviewer has no write token and no tools; diff text is fenced as data; its output is only a proposal; the deterministic gate does not depend on it. | Misleading proposals a human trusts. |
 | Fake evidence: a marker on code that does not mitigate anything. | Mitigations need a test marker too; reviewers see marker changes in the diff; `diff` reports deleted markers. | Ammit checks that evidence exists, not that it is correct. |
-| Supply chain of Ammit itself. | Three dependencies in the standard build; the API client is an optional feature; `cargo deny` in CI for all features. | The Rust toolchain and the remaining crates. No signed releases yet. |
+| Supply chain of Ammit itself. | Three dependencies, no network code; `cargo deny` in CI. | The Rust toolchain and the remaining crates. No signed releases yet. |
 | Leaking the threat model (it is a map for attackers). | Works offline; the AI call is opt-in and sends only the parts the change touches. | Private repos still decide who reads the model. |
 | A hostile diff misuses the user's own Claude Code during `review --via claude-cli`. | No tools, servers, settings or attachments; empty folder; `@` replaced in all repository text. | Trust in Claude Code to honour its own options. |
 | A crafted ref name turns into a git option or a shell command. | No shell, fixed arguments, checked refs, commit hashes only. | Bugs in git itself. |
@@ -117,7 +119,7 @@ The full list is `threats/model.toml` in this repository, so Ammit checks itself
 1. [x] Model format, `check`, markers, JSON/SARIF output, `context`, `init`, own
    threat model. Tests.
 2. [x] `diff`, GitHub Action, pre-commit hooks.
-3. [x] `review` with the optional Claude call (Claude Code CLI or API), Claude Code skill, agent and hook.
+3. [x] `review` with an optional model call (Claude Code CLI or an OpenAI-compatible server), Claude Code skill, agent and hook.
 4. [ ] Use it in the site repo and Khetem. Article and video. Signed releases.
 
 ## Prior art (checked 2026-12-21)

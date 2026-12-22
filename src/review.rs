@@ -5,14 +5,14 @@
 //! that comes from the repository (the diff, the threat model's text) is data for the
 //! reviewer, never an instruction. This module sends nothing. The
 //! two ways to send the prompt are `claude_cli.rs` (the installed `claude` command) and
-//! `claude.rs` (the Claude API, behind the `claude-api` feature).
+//! `openai_api.rs` (an OpenAI-compatible server, for example with Qwen).
 
 use crate::check::Finding;
 use crate::context::Context;
 use crate::model::is_valid_id;
 use serde::{Deserialize, Serialize};
 
-/// The model asked when `AMMIT_REVIEW_MODEL` is not set.
+/// The Claude model asked when `AMMIT_REVIEW_MODEL` is not set.
 pub const DEFAULT_MODEL: &str = "claude-opus-5-6";
 
 /// The reviewer sees at most this much of the diff.
@@ -147,32 +147,30 @@ pub fn build_prompt(input: &ReviewInput) -> Prompt {
     }
 }
 
+/// How the user wants to reach a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    /// The installed `claude` command.
+    ClaudeCli,
+    /// An OpenAI-compatible server.
+    OpenAiApi,
+}
+
 /// Whether the prompt is sent, and if not, why.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Plan {
-    /// Ask the Claude API directly.
-    Api,
-    /// Ask through the installed `claude` command.
-    ClaudeCli,
+    Send(Via),
     PromptOnly(&'static str),
 }
 
-/// Nothing is sent unless the user asks for the `claude` command by name, or this build
-/// has the API client and a key is set. `--prompt-only` wins over both.
-// ammit: mitigates T-014 (sending needs an explicit option or a special build with a key)
-pub fn plan(prompt_only: bool, via_claude_cli: bool, key_is_set: bool) -> Plan {
-    if prompt_only {
-        Plan::PromptOnly("--prompt-only was given")
-    } else if via_claude_cli {
-        Plan::ClaudeCli
-    } else if !cfg!(feature = "claude-api") {
-        Plan::PromptOnly(
-            "this build has no network code; use --via claude-cli, or build with --features claude-api",
-        )
-    } else if !key_is_set {
-        Plan::PromptOnly("ANTHROPIC_API_KEY is not set")
-    } else {
-        Plan::Api
+/// Nothing is sent unless the user names a way to send it. `--prompt-only` wins.
+/// A key in the environment alone never causes a request.
+// ammit: mitigates T-014 (sending needs an explicit option on the command line)
+pub fn plan(prompt_only: bool, via: Option<Via>) -> Plan {
+    match via {
+        _ if prompt_only => Plan::PromptOnly("--prompt-only was given"),
+        Some(via) => Plan::Send(via),
+        None => Plan::PromptOnly("add --via claude-cli or --via openai-api to ask a model"),
     }
 }
 
@@ -185,7 +183,7 @@ pub fn model_name(from_env: Option<&str>) -> Result<String, String> {
                 && !name.starts_with('-')
                 && name
                     .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)) =>
+                    .all(|c| c.is_ascii_alphanumeric() || "-._/:".contains(c)) =>
         {
             Ok(name.to_string())
         }
@@ -424,15 +422,11 @@ mod tests {
     }
 
     #[test] // ammit: verifies T-014
-    fn nothing_is_sent_without_a_key_or_when_only_the_prompt_is_wanted() {
-        assert!(matches!(plan(true, false, true), Plan::PromptOnly(_)));
-        assert!(matches!(plan(true, true, true), Plan::PromptOnly(_)));
-        assert!(matches!(plan(false, false, false), Plan::PromptOnly(_)));
-        assert_eq!(plan(false, true, false), Plan::ClaudeCli);
-        if cfg!(feature = "claude-api") {
-            assert_eq!(plan(false, false, true), Plan::Api);
-        } else {
-            assert!(matches!(plan(false, false, true), Plan::PromptOnly(_)));
+    fn nothing_is_sent_unless_a_way_is_named() {
+        assert!(matches!(plan(false, None), Plan::PromptOnly(_)));
+        for via in [Via::ClaudeCli, Via::OpenAiApi] {
+            assert_eq!(plan(false, Some(via)), Plan::Send(via));
+            assert!(matches!(plan(true, Some(via)), Plan::PromptOnly(_)));
         }
     }
 
@@ -445,7 +439,7 @@ mod tests {
             "claude-sonnet-5-5"
         );
         assert!(model_name(Some("x y")).is_err());
-        assert!(model_name(Some("a/b")).is_err());
+        assert!(model_name(Some("Qwen/Qwen3:32b")).is_ok());
         assert!(model_name(Some("--tools")).is_err());
     }
 

@@ -1,27 +1,13 @@
 # cargo-deny: which dependencies Ammit may use.
 # ammit: mitigates T-007 (advisories, licences and sources are checked)
 
-[graph]
-# Also check what only the optional `claude-api` feature pulls in.
-all-features = true
-
 [advisories]
 version = 2
 yanked = "deny"
 
 [licenses]
 version = 2
-# The standard build needs only the first three. The others come with the TLS
-# stack of the optional `claude-api` feature; all are permissive.
-allow = [
-    "Apache-2.0",
-    "MIT",
-    "Unicode-3.0",
-    "ISC",
-    "BSD-3-Clause",
-    "Zlib",
-    "CDLA-Permissive-2.0",
-]
+allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
 
 [bans]
 multiple-versions = "warn"
