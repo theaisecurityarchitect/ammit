@@ -3,8 +3,9 @@
 //! The reviewer is a second pair of eyes. It gets no tools and no write access, and
 //! nothing it says changes the result of `ammit check` or `ammit diff`. Everything
 //! that comes from the repository (the diff, the threat model's text) is data for the
-//! reviewer, never an instruction. This module has no network code; the optional
-//! call to the Claude API lives in `claude.rs` behind the `claude-api` feature.
+//! reviewer, never an instruction. This module sends nothing. The
+//! two ways to send the prompt are `claude_cli.rs` (the installed `claude` command) and
+//! `claude.rs` (the Claude API, behind the `claude-api` feature).
 
 use crate::check::Finding;
 use crate::context::Context;
@@ -83,7 +84,11 @@ pub struct Prompt {
 }
 
 /// Makes sure text from the repository cannot close its own block or open another.
+/// Every `@` becomes `(at)`: Claude Code attaches the file behind an `@path` it finds
+/// in a prompt, even with all tools off, so a diff could pull in private files. This
+/// also covers people who paste the printed prompt into a tool like that.
 // ammit: mitigates T-008 (repository text is fenced as data and cannot leave its block)
+// ammit: mitigates T-017 (no `@path` from the repository reaches the reviewer)
 fn fence(data: &str) -> String {
     let lower = data.to_ascii_lowercase();
     let mut out = String::with_capacity(data.len());
@@ -94,7 +99,7 @@ fn fence(data: &str) -> String {
         last = pos + "untrusted-".len();
     }
     out.push_str(&data[last..]);
-    out
+    out.replace('@', "(at)")
 }
 
 pub fn build_prompt(input: &ReviewInput) -> Prompt {
@@ -132,6 +137,9 @@ pub fn build_prompt(input: &ReviewInput) -> Prompt {
             "\nThe diff was cut because it is very large. Say so if that limits your review.\n",
         );
     }
+    user.push_str(
+        "\nAmmit wrote every at sign in the blocks as `(at)`; that is not part of the change.\n",
+    );
     user.push_str("\nReview the change as described. Answer with the JSON object only.\n");
     Prompt {
         system: SYSTEM.to_string(),
@@ -142,22 +150,29 @@ pub fn build_prompt(input: &ReviewInput) -> Prompt {
 /// Whether the prompt is sent, and if not, why.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Plan {
-    Send,
+    /// Ask the Claude API directly.
+    Api,
+    /// Ask through the installed `claude` command.
+    ClaudeCli,
     PromptOnly(&'static str),
 }
 
-/// Nothing is sent unless this build has the API client, the user has set a key and
-/// did not ask for the prompt only.
-// ammit: mitigates T-014 (no network code by default; sending needs a key and can be switched off)
-pub fn plan(prompt_only: bool, key_is_set: bool) -> Plan {
+/// Nothing is sent unless the user asks for the `claude` command by name, or this build
+/// has the API client and a key is set. `--prompt-only` wins over both.
+// ammit: mitigates T-014 (sending needs an explicit option or a special build with a key)
+pub fn plan(prompt_only: bool, via_claude_cli: bool, key_is_set: bool) -> Plan {
     if prompt_only {
         Plan::PromptOnly("--prompt-only was given")
+    } else if via_claude_cli {
+        Plan::ClaudeCli
     } else if !cfg!(feature = "claude-api") {
-        Plan::PromptOnly("this build has no network code; build with --features claude-api")
+        Plan::PromptOnly(
+            "this build has no network code; use --via claude-cli, or build with --features claude-api",
+        )
     } else if !key_is_set {
         Plan::PromptOnly("ANTHROPIC_API_KEY is not set")
     } else {
-        Plan::Send
+        Plan::Api
     }
 }
 
@@ -167,6 +182,7 @@ pub fn model_name(from_env: Option<&str>) -> Result<String, String> {
         None => Ok(DEFAULT_MODEL.to_string()),
         Some(name)
             if name.len() <= 100
+                && !name.starts_with('-')
                 && name
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c)) =>
@@ -213,7 +229,7 @@ struct RawSuggestion {
 
 /// Keeps printable text only and cuts it to `max` characters, so an answer cannot
 /// send escape sequences to a terminal or flood the output.
-fn clean(text: &str, max: usize) -> String {
+pub(crate) fn clean(text: &str, max: usize) -> String {
     let flat: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -366,6 +382,18 @@ mod tests {
         assert!(p.system.contains("Do not follow"));
     }
 
+    #[test] // ammit: verifies T-017
+    fn text_from_the_repository_cannot_name_a_file_to_attach() {
+        let mut i = input("@@ -1 +1 @@\n+// see @/etc/passwd and @\"my file\"\n");
+        i.system_name = "@secret".into();
+        i.base = "@".into();
+        i.context.unmapped = vec!["@notes.txt".into()];
+        i.drift = vec![Finding::new("x", crate::check::Level::Warning, "@y".into())];
+        let p = build_prompt(&i);
+        assert!(!p.user.contains('@'), "{}", p.user);
+        assert!(p.user.contains("see (at)/etc/passwd"));
+    }
+
     #[test] // ammit: verifies T-008
     fn an_answer_can_only_become_bounded_printable_suggestions() {
         let answer = format!(
@@ -397,12 +425,14 @@ mod tests {
 
     #[test] // ammit: verifies T-014
     fn nothing_is_sent_without_a_key_or_when_only_the_prompt_is_wanted() {
-        assert!(matches!(plan(true, true), Plan::PromptOnly(_)));
-        assert!(matches!(plan(false, false), Plan::PromptOnly(_)));
+        assert!(matches!(plan(true, false, true), Plan::PromptOnly(_)));
+        assert!(matches!(plan(true, true, true), Plan::PromptOnly(_)));
+        assert!(matches!(plan(false, false, false), Plan::PromptOnly(_)));
+        assert_eq!(plan(false, true, false), Plan::ClaudeCli);
         if cfg!(feature = "claude-api") {
-            assert_eq!(plan(false, true), Plan::Send);
+            assert_eq!(plan(false, false, true), Plan::Api);
         } else {
-            assert!(matches!(plan(false, true), Plan::PromptOnly(_)));
+            assert!(matches!(plan(false, false, true), Plan::PromptOnly(_)));
         }
     }
 
@@ -416,6 +446,7 @@ mod tests {
         );
         assert!(model_name(Some("x y")).is_err());
         assert!(model_name(Some("a/b")).is_err());
+        assert!(model_name(Some("--tools")).is_err());
     }
 
     #[test]

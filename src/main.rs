@@ -9,14 +9,16 @@ Ammit weighs every change against your threat model.
 Usage:
   ammit check   [--root DIR] [--model FILE] [--format text|json|sarif]
   ammit diff    --base REF [--root DIR] [--model FILE] [--format text|json|sarif]
-  ammit review  --base REF [--root DIR] [--model FILE] [--format text|json] [--prompt-only]
+  ammit review  --base REF [--root DIR] [--model FILE] [--format text|json]
+                [--via claude-cli | --prompt-only]
   ammit context [--root DIR] [--model FILE] [--format text|json] PATH...
   ammit init    [--root DIR]
   ammit --version
 
 `diff` compares with the threat model at a git commit and reports what the change
-weakens. `review` writes a prompt for an AI reviewer; it only asks the Claude API
-when Ammit was built with the `claude-api` feature and ANTHROPIC_API_KEY is set.
+weakens. `review` writes a prompt for an AI reviewer and sends nothing by itself.
+With `--via claude-cli` it asks through your installed Claude Code (`claude`). Built
+with the `claude-api` feature, it asks the Claude API when ANTHROPIC_API_KEY is set.
 The reviewer only suggests; it never changes an exit code.
 
 Exit codes: 0 passed, 1 check or diff found errors, 2 Ammit could not run.";
@@ -28,6 +30,7 @@ struct Args {
     format: String,
     base: Option<String>,
     prompt_only: bool,
+    via_claude_cli: bool,
     paths: Vec<String>,
 }
 
@@ -41,6 +44,7 @@ fn parse_args() -> Result<Args, String> {
         format: "text".into(),
         base: None,
         prompt_only: false,
+        via_claude_cli: false,
         paths: Vec::new(),
     };
     while let Some(a) = it.next() {
@@ -50,6 +54,10 @@ fn parse_args() -> Result<Args, String> {
             "--format" => args.format = it.next().ok_or("--format needs text, json or sarif")?,
             "--base" => args.base = Some(it.next().ok_or("--base needs a git ref")?),
             "--prompt-only" => args.prompt_only = true,
+            "--via" => match it.next().as_deref() {
+                Some("claude-cli") => args.via_claude_cli = true,
+                _ => return Err("--via needs claude-cli".into()),
+            },
             "--" => args.paths.extend(it.by_ref()),
             s if s.starts_with("--") => return Err(format!("unknown option {s}\n\n{USAGE}")),
             _ => args.paths.push(a),
@@ -260,7 +268,7 @@ fn run_review(args: &Args) -> ExitCode {
     };
     let prompt = review::build_prompt(&input);
     let key_is_set = std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|k| !k.is_empty());
-    match review::plan(args.prompt_only, key_is_set) {
+    match review::plan(args.prompt_only, args.via_claude_cli, key_is_set) {
         review::Plan::PromptOnly(reason) => {
             let out = if json {
                 review::prompt_json(&prompt, reason, &name, input.patch_cut)
@@ -270,19 +278,30 @@ fn run_review(args: &Args) -> ExitCode {
             println!("{}", out.trim_end());
             ExitCode::SUCCESS
         }
-        review::Plan::Send => send_review(&prompt, &name, input.patch_cut, json),
+        review::Plan::ClaudeCli => {
+            announce(&prompt, &name, "Claude through the `claude` command");
+            let answer = ammit::claude_cli::ask(&prompt, &name);
+            show_review(answer, &name, input.patch_cut, json)
+        }
+        review::Plan::Api => send_to_api(&prompt, &name, input.patch_cut, json),
     }
 }
 
-#[cfg(feature = "claude-api")]
-fn send_review(prompt: &review::Prompt, name: &str, patch_cut: bool, json: bool) -> ExitCode {
+/// Says on stderr what is about to leave the machine.
+fn announce(prompt: &review::Prompt, name: &str, target: &str) {
     eprintln!(
-        "ammit: sending the diff and the threats of the touched components ({} bytes) to the Claude API, model {name}",
+        "ammit: sending the diff and the threats of the touched components ({} bytes) to {target}, model {name}",
         prompt.system.len() + prompt.user.len()
     );
-    let suggestions =
-        ammit::claude::ask(prompt, name).and_then(|answer| review::parse_suggestions(&answer));
-    match suggestions {
+}
+
+fn show_review(
+    answer: Result<String, String>,
+    name: &str,
+    patch_cut: bool,
+    json: bool,
+) -> ExitCode {
+    match answer.and_then(|a| review::parse_suggestions(&a)) {
         Ok(list) => {
             let out = if json {
                 review::suggestions_json(&list, name, patch_cut)
@@ -299,9 +318,15 @@ fn send_review(prompt: &review::Prompt, name: &str, patch_cut: bool, json: bool)
     }
 }
 
+#[cfg(feature = "claude-api")]
+fn send_to_api(prompt: &review::Prompt, name: &str, patch_cut: bool, json: bool) -> ExitCode {
+    announce(prompt, name, "the Claude API");
+    show_review(ammit::claude::ask(prompt, name), name, patch_cut, json)
+}
+
 #[cfg(not(feature = "claude-api"))]
-fn send_review(_: &review::Prompt, _: &str, _: bool, _: bool) -> ExitCode {
-    // `review::plan` never chooses to send in a build without the API client.
+fn send_to_api(_: &review::Prompt, _: &str, _: bool, _: bool) -> ExitCode {
+    // `review::plan` never chooses the API in a build without the API client.
     ExitCode::from(2)
 }
 

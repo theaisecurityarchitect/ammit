@@ -8,6 +8,7 @@
 pub mod check;
 #[cfg(feature = "claude-api")]
 pub mod claude;
+pub mod claude_cli;
 pub mod context;
 pub mod date;
 pub mod diff;

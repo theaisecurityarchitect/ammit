@@ -33,7 +33,7 @@ answer on every run. The standard build contains no network code.
 | `ammit check [--format text\|json\|sarif]` | The gate. Exit code 1 on errors. SARIF works with GitHub code scanning. |
 | `ammit diff --base REF [--format text\|json\|sarif]` | Compares with the threat model at a git commit. Shows what the change weakens. |
 | `ammit context PATH...` | Lists the threats and protections for the files you are about to change. Useful for people and for coding agents. |
-| `ammit review --base REF [--prompt-only]` | Writes a prompt for an AI reviewer, or asks the Claude API for suggestions. Never changes an exit code. |
+| `ammit review --base REF [--via claude-cli \| --prompt-only]` | Writes a prompt for an AI reviewer, or asks Claude for suggestions. Never changes an exit code. |
 
 Exit codes: 0 passed, 1 `check` or `diff` found errors, 2 Ammit could not run.
 
@@ -107,9 +107,18 @@ change adds that the model lacks, and markers that look wrong.
 
 - By default nothing is sent. Ammit prints the prompt, and you can give it to any
   model you like.
-- Built with `cargo build --features claude-api`, Ammit asks the Claude API when
-  `ANTHROPIC_API_KEY` is set. `--prompt-only` turns that off. `AMMIT_REVIEW_MODEL`
-  picks the model (default `claude-opus-5-5`).
+- `ammit review --base main --via claude-cli` asks through Claude Code, if `claude` is
+  installed. It uses the sign-in you already have there, so you need no API key and no
+  special build. Usage counts toward your Claude plan, or toward your API account if
+  `claude` is set up with a key. Ammit starts `claude` with all tools, MCP servers,
+  settings, hooks and file attachments switched off, in an empty folder. You need a
+  recent version (tested with 2.1.355); an older one stops with an error.
+- Built with `cargo build --features claude-api`, Ammit asks the Claude API directly
+  when `ANTHROPIC_API_KEY` is set.
+- `--prompt-only` never sends anything. `AMMIT_REVIEW_MODEL` picks the model (default
+  `claude-opus-5-5`).
+- Every `@` from the repository appears as `(at)` in the prompt. Claude Code attaches
+  the file behind an `@path`, so a hostile diff could otherwise pull in private files.
 - The reviewer gets no tools and cannot write anything. Text from the diff is
   treated as data, not as instructions. Its answer is a list of suggestions (text or
   JSON) and `review` always exits 0.

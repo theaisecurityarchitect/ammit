@@ -40,8 +40,8 @@ paths = ["src/diff.rs", "src/git.rs"]
 
 [[component]]
 id = "review"
-name = "AI reviewer: prompt, answer parsing and the optional Claude API call"
-paths = ["src/review.rs", "src/claude.rs"]
+name = "AI reviewer: prompt, answer parsing, and the two ways to ask Claude"
+paths = ["src/review.rs", "src/claude.rs", "src/claude_cli.rs"]
 
 [[component]]
 id = "integrations"
@@ -76,6 +76,11 @@ between = ["scanner", "model"]
 [[boundary]]
 id = "ai-reviewer"
 name = "Text goes to an AI model and its answer comes back (both untrusted)"
+between = ["review", "cli"]
+
+[[boundary]]
+id = "claude-process"
+name = "Ammit starts the user's `claude` command, which has the user's sign-in and can normally use tools"
 between = ["review", "cli"]
 
 [[boundary]]
@@ -225,7 +230,7 @@ severity = "high"
 components = ["review", "cli"]
 assets = ["model-content", "api-key"]
 status = "mitigated"
-mitigation = "The standard build cannot send anything. With the `claude-api` feature, a request is made only when ANTHROPIC_API_KEY is set and --prompt-only is not given, and Ammit says so on stderr first. Only threats of the components the change touches are included. The key is read from the environment and never printed."
+mitigation = "Nothing is sent by default. The standard build sends only when the user names --via claude-cli. With the `claude-api` feature, a request is also made when ANTHROPIC_API_KEY is set. --prompt-only always wins, and Ammit says on stderr what it sends and where. Only threats of the components the change touches are included. The key is read from the environment and never printed."
 
 [[threat]]
 id = "T-015"
@@ -248,3 +253,22 @@ components = ["integrations"]
 assets = ["verdict"]
 status = "mitigated"
 mitigation = "The reviewer agent is limited to Read, Grep and Glob. The hook runs the fixed command `ammit check` and ignores its input. The skill pre-approves only `ammit context` and tells the agent to leave the model to people."
+
+[[threat]]
+id = "T-017"
+title = "A hostile change uses `ammit review --via claude-cli` to make the user's own Claude Code run tools, load the repository's settings and hooks, or attach private files"
+stride = ["tampering", "information-disclosure", "elevation-of-privilege"]
+severity = "high"
+components = ["review", "cli"]
+assets = ["verdict", "model-content"]
+status = "mitigated"
+mitigation = "`claude` is started without a shell, with no tools, no MCP servers, no skills and no settings, in an empty folder instead of the repository. Repository text goes in over standard input, never as an argument. Claude Code attaches the file behind an `@path` in a prompt even without tools, so every `@` in repository text is replaced, a prompt that still holds one is refused, and attachments are switched off."
+
+[[threat]]
+id = "T-018"
+title = "The `claude` command hangs or prints without end and blocks Ammit"
+stride = ["denial-of-service"]
+severity = "low"
+components = ["review"]
+status = "mitigated"
+mitigation = "Ammit waits at most 15 minutes and reads at most 4 MB, then ends the program."

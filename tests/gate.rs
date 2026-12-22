@@ -572,3 +572,87 @@ fn review_keeps_hostile_diff_text_inside_its_block_and_never_gates() {
     // A bad ref is still refused.
     assert_eq!(run(&repo, &["review", "--base", "--x"]).0, 2);
 }
+
+// ammit: verifies T-014, T-017
+#[cfg(unix)]
+#[test]
+fn review_via_claude_cli_starts_claude_with_nothing_it_could_act_with() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = review_repo();
+    repo.write(
+        "src/lib.rs",
+        "fn verify() { changed(); } // see @/etc/passwd\n",
+    )
+    .write(".claude/settings.json", "{}\n");
+    // A stand-in for `claude` that writes down how it was started.
+    let bin = Repo::new();
+    let seen = Repo::new();
+    let log = seen.path().display();
+    bin.write(
+        "script",
+        &format!(
+            "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]\\n' \"$a\"; done > '{log}/args'\ncat > '{log}/stdin'\nls -A > '{log}/files'\npwd > '{log}/dir'\nprintf %s \"$CLAUDE_CODE_DISABLE_ATTACHMENTS\" > '{log}/env'\ncat <<'END'\n{{\"is_error\":false,\"stop_reason\":\"end_turn\",\"result\":\"{{\\\"suggestions\\\":[{{\\\"kind\\\":\\\"other\\\",\\\"title\\\":\\\"Look here\\\"}}]}}\"}}\nEND\n"
+        ),
+    );
+    let fake = bin.path().join("claude");
+    // Copied by another process: a file this test wrote itself can be \"busy\" on Linux.
+    let copied = Command::new("cp")
+        .arg(bin.path().join("script"))
+        .arg(&fake)
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let review = |extra: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ammit"))
+            .args(["review", "--base", "HEAD", "--root"])
+            .arg(repo.path())
+            .args(extra)
+            .env("PATH", &path)
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("AMMIT_REVIEW_MODEL")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        (out.status.code(), text)
+    };
+    let saw = |name: &str| fs::read_to_string(seen.path().join(name)).unwrap();
+
+    // Without the option, and with --prompt-only, `claude` is not started.
+    assert_eq!(review(&[]).0, Some(0));
+    assert_eq!(review(&["--via", "claude-cli", "--prompt-only"]).0, Some(0));
+    assert_eq!(review(&["--via", "something"]).0, Some(2));
+    assert!(!seen.path().join("args").exists());
+
+    let (code, text) = review(&["--via", "claude-cli"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("sending the diff"), "{text}");
+    assert!(text.contains("Look here"), "{text}");
+
+    let args = saw("args");
+    assert!(args.contains("[--tools]\n[]\n"), "{args}");
+    assert!(args.contains("[--setting-sources]\n[]\n"), "{args}");
+    for flag in [
+        "--safe-mode",
+        "--restricted",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+    ] {
+        assert!(args.contains(&format!("[{flag}]\n")), "{flag}: {args}");
+    }
+    // Repository text comes in over standard input only, and names no file to attach.
+    assert!(!args.contains("changed()"), "{args}");
+    let stdin = saw("stdin");
+    assert!(stdin.contains("changed()"), "{stdin}");
+    assert!(!stdin.contains('@'), "{stdin}");
+    assert_eq!(saw("env"), "1");
+    // It ran in an empty folder that is gone afterwards.
+    assert_eq!(saw("files"), "");
+    assert!(!Path::new(saw("dir").trim()).exists());
+}
