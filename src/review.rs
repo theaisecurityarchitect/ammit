@@ -13,7 +13,7 @@ use crate::model::is_valid_id;
 use serde::{Deserialize, Serialize};
 
 /// The model asked when `AMMIT_REVIEW_MODEL` is not set.
-pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
+pub const DEFAULT_MODEL: &str = "claude-opus-5-6";
 
 /// The reviewer sees at most this much of the diff.
 pub const MAX_PATCH_BYTES: usize = 200_000;

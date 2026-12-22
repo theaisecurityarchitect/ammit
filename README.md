@@ -116,7 +116,8 @@ change adds that the model lacks, and markers that look wrong.
 - Built with `cargo build --features claude-api`, Ammit asks the Claude API directly
   when `ANTHROPIC_API_KEY` is set.
 - `--prompt-only` never sends anything. `AMMIT_REVIEW_MODEL` picks the model (default
-  `claude-opus-5-5`).
+  `claude-opus-5-6`). That model needs 30-day data retention; if your organization has
+  zero data retention, set `claude-opus-5-5`.
 - Every `@` from the repository appears as `(at)` in the prompt. Claude Code attaches
   the file behind an `@path`, so a hostile diff could otherwise pull in private files.
 - The reviewer gets no tools and cannot write anything. Text from the diff is
