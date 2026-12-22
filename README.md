@@ -167,6 +167,11 @@ from a place a pull request cannot change, for example a repository variable:
 hash. See [.github/workflows/ammit.yml](.github/workflows/ammit.yml) for the workflow
 Ammit uses on itself.
 
+The action only stops a merge if GitHub waits for it. In the branch protection of `main`,
+require a pull request and make this job a required status check, for administrators too.
+If you work alone, leave the number of required approvals at zero; you can still merge
+your own green pull requests.
+
 ## Before a commit
 
 [docs/pre-commit.md](docs/pre-commit.md) shows a `pre-commit` setup and a plain git hook.
