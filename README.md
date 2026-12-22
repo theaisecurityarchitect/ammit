@@ -20,6 +20,9 @@ fn rejects_unsigned_payload() { /* ... */ }
 - a risk was accepted without a reason, an owner or an end date, or the date has passed,
 - a marker names a threat that does not exist, or cannot be read.
 
+It warns when source files belong to no component and when a component has no threat.
+If that is fine, say why in a `[[reviewed]]` note.
+
 The check is deterministic. It does not call an AI model, and it gives the same
 answer on every run. Ammit contains no network code.
 

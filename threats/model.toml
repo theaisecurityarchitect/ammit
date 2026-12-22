@@ -293,3 +293,13 @@ components = ["diff", "integrations"]
 assets = ["verdict"]
 status = "mitigated"
 mitigation = "Approvals come only from the command line, never from a file in the repository; the action's own workflow takes them from a repository variable. Each approval names one threat or the policy, there is no word for everything, approved weakenings stay visible as warnings, and an approval that matches nothing is reported. Workflow files need a code owner's review."
+
+[[threat]]
+id = "T-024"
+title = "Code outside the threat model passes the check without anyone noticing"
+stride = ["repudiation"]
+severity = "medium"
+components = ["gate"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "`ammit check` warns about source files that belong to no component and about components without a threat. A [[reviewed]] note with a reason silences it. It is a warning, not an error, and it goes by file endings."

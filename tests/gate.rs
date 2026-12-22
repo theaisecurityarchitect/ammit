@@ -798,3 +798,37 @@ fn a_reader_that_stops_early_does_not_change_the_verdict() {
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(!err.contains("panicked"), "{err}");
 }
+
+// ammit: verifies T-024
+#[test]
+fn check_warns_about_code_and_components_outside_the_model() {
+    let r = Repo::new();
+    let covered = format!(
+        "{}\n[[component]]\nid = \"jobs\"\nname = \"Jobs\"\npaths = [\"jobs/\"]\n",
+        model(MITIGATED)
+    );
+    r.write("threats/model.toml", &covered)
+        .write(
+            "src/lib.rs",
+            &format!("// {}\n", mark("mitigates", "T-001")),
+        )
+        .write("tests/t.rs", &format!("// {}\n", mark("verifies", "T-001")))
+        .write("jobs/a.py", "pass\n")
+        .write("tools/new.py", "pass\n")
+        .write("notes.md", "text\n");
+    let (code, out) = run(&r, &["check"]);
+    assert_eq!(code, 0, "warnings do not fail the check: {out}");
+    assert!(
+        out.contains("1 source files belong to no component: tools/new.py"),
+        "{out}"
+    );
+    assert!(out.contains("component `jobs` has no threat"), "{out}");
+    r.write(
+        "threats/model.toml",
+        &format!(
+            "{covered}\n[[reviewed]]\npaths = [\"jobs/\", \"tools/\"]\nreason = \"Only prints.\"\nowner = \"A\"\n"
+        ),
+    );
+    let (_, out) = run(&r, &["check"]);
+    assert!(!out.contains("warning["), "{out}");
+}

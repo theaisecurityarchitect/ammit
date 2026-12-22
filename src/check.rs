@@ -1,7 +1,7 @@
 //! The deterministic gate: compares the threat model with the markers in the code.
 
 use crate::date;
-use crate::model::{Model, Status, is_valid_id};
+use crate::model::{Model, Status, is_valid_id, path_matches};
 use crate::scan::{Kind, ScanResult};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -77,6 +77,7 @@ impl Report {
 pub fn check(model: &Model, scan: &ScanResult, today: i64) -> Report {
     let mut findings = Vec::new();
     check_structure(model, &mut findings);
+    check_coverage(model, &scan.files, &mut findings);
 
     let mut evidence: HashMap<String, Evidence> = HashMap::new();
     for m in &scan.markers {
@@ -286,6 +287,92 @@ pub fn check(model: &Model, scan: &ScanResult, today: i64) -> Report {
         transferred: count(Status::Transferred),
         findings,
         evidence,
+    }
+}
+
+/// Endings of files that hold program code.
+const SOURCE_ENDINGS: &[&str] = &[
+    "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "java", "kt", "kts", "scala", "rb",
+    "php", "cs", "c", "h", "cc", "cpp", "hpp", "m", "swift", "sh", "bash", "ps1", "sql", "ex",
+    "exs", "erl", "dart", "lua", "vue", "svelte",
+];
+
+/// Program code and CI workflows. Other files are not asked for in the model.
+pub(crate) fn is_source(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.starts_with("Dockerfile")
+        || path.starts_with(".github/workflows/")
+        || name
+            .rsplit_once('.')
+            .is_some_and(|(_, e)| SOURCE_ENDINGS.iter().any(|s| e.eq_ignore_ascii_case(s)))
+}
+
+/// Tests, examples and benchmarks, by the names people commonly give them.
+pub(crate) fn is_test(path: &str) -> bool {
+    let mut parts: Vec<&str> = path.split('/').collect();
+    let name = parts.pop().unwrap_or("");
+    let folders = [
+        "test",
+        "tests",
+        "__tests__",
+        "spec",
+        "examples",
+        "benches",
+        "fixtures",
+    ];
+    parts.iter().any(|p| folders.contains(p))
+        || name.contains(".test.")
+        || name.contains(".spec.")
+        || name.contains("_test.")
+        || name.starts_with("test_")
+}
+
+/// Points at gaps in the model: code that belongs to no component, and components
+/// without a threat. A `[[reviewed]]` note says that someone looked and it is fine.
+// ammit: mitigates T-024 (code outside the model is named instead of passing silently)
+fn check_coverage(model: &Model, files: &[String], findings: &mut Vec<Finding>) {
+    let reviewed = |path: &str| {
+        model
+            .reviewed
+            .iter()
+            .any(|r| !r.reason.trim().is_empty() && r.paths.iter().any(|p| path_matches(p, path)))
+    };
+    let homeless: Vec<&str> = files
+        .iter()
+        .map(String::as_str)
+        .filter(|f| is_source(f) && !is_test(f))
+        .filter(|f| model.components_for(f).is_empty() && !reviewed(f))
+        .collect();
+    if !homeless.is_empty() {
+        const SHOWN: usize = 5;
+        let more = match homeless.len().saturating_sub(SHOWN) {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        findings.push(Finding::new(
+            "files-without-component",
+            Level::Warning,
+            format!(
+                "{} source files belong to no component: {}{more}; add them to a component, or a [[reviewed]] note",
+                homeless.len(),
+                homeless[..homeless.len().min(SHOWN)].join(", ")
+            ),
+        ));
+    }
+    for c in &model.components {
+        if model.threats.iter().any(|t| t.components.contains(&c.id))
+            || (!c.paths.is_empty() && c.paths.iter().all(|p| reviewed(p)))
+        {
+            continue;
+        }
+        findings.push(Finding::new(
+            "component-without-threat",
+            Level::Warning,
+            format!(
+                "component `{}` has no threat; think about what could go wrong there, or add a [[reviewed]] note",
+                c.id
+            ),
+        ));
     }
 }
 
