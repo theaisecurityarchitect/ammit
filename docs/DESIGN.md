@@ -61,8 +61,9 @@ Plain comments, so they work in every language.
 | Command | Deterministic? | What it does |
 |---|---|---|
 | `ammit init` | yes | Writes a starter model. |
-| `ammit check` | yes | Fails if a threat has no status, a mitigated threat lacks code or test evidence, an acceptance expired, or a marker names an unknown ID. Output: text, JSON, SARIF (GitHub code scanning). |
+| `ammit check` | yes | Fails if a threat has no status, a mitigated threat lacks code or test evidence, an acceptance expired, or a marker names an unknown ID. Warns about source files in no component and components without a threat. Output: text, JSON, SARIF (GitHub code scanning). |
 | `ammit diff --base <ref>` | yes | Reads the model at the base commit through git and compares. Errors in strict mode (`strict_diff`, the default): threat gone, status downgraded, acceptance extended, severity lowered, policy loosened, scan narrowed, marker deleted. Warning: new file in a component without a new threat or a `[[reviewed]]` note. Output: text, JSON, SARIF. |
+| `ammit draft [paths]` | no (AI) | Proposes a first threat model from the code, or additions to an existing one. Lists the files first and sends only with `--via` and a yes. Writes one new file, every threat `open`. Exits 2 if it could not run. |
 | `ammit context <paths>` | yes | Prints the threats and mitigations for those paths, for a human or an agent. |
 | `ammit review --base <ref>` | no (AI) | Builds a prompt from the diff, the diff findings and the threats of the touched components. Prints the prompt, or asks a model: through the installed Claude Code (`--via claude-cli`) or an OpenAI-compatible server such as one running Qwen (`--via openai-api`). Output: a list of suggestions, text or JSON. Exits 0 whatever the reviewer says, 2 if it could not run. Never closes a threat, never edits the model. |
 
@@ -84,6 +85,14 @@ no exit code depends on it. Ammit has no network code: `claude` or the system's
 standard input, ignores its config file and follows no redirects. The server address
 comes from the environment, never from the repository.
 
+How `draft` keeps the AI model from deciding anything: the answer has no field for a
+status or an ID that Ammit would read. Each threat must quote a line of the code that was
+sent; Ammit looks the quote up, computes the line number itself and drops the threat if it
+is not there. Strings are escaped, counts are limited, and the finished file is parsed
+again before it is written with `create_new`. Because hostile code could talk the model
+out of a threat, the summary counts gaps without the model: components and STRIDE
+categories without a threat, files in no component, files that were not sent.
+
 With `--via claude-cli`, Ammit starts the user's `claude` command. That program can
 normally edit files and run commands, so it gets no tools, no MCP servers, no settings,
 an empty working directory, a time limit and an output limit. The prompt goes in over
@@ -101,7 +110,8 @@ never be the only check.
   pull requests, uploads SARIF. Minimal rights, outside actions pinned to commit
   hashes, no checkout credentials kept.
 - Claude Code (`integrations/claude-code/`): a skill (`threat-model`, runs
-  `ammit context` before edits), a read-only reviewer agent
+  `ammit context` before edits), a skill that goes through a draft with the user
+  (`threat-model-draft`), a read-only reviewer agent
   (`threat-model-reviewer`), and a hook that runs `ammit check` after edits.
 - Pre-commit (`.pre-commit-hooks.yaml`, `docs/pre-commit.md`).
 
@@ -115,6 +125,7 @@ never be the only check.
 | Supply chain of Ammit itself. | Three dependencies, no network code; `cargo deny` in CI. | The Rust toolchain and the remaining crates. No signed releases yet. |
 | Leaking the threat model (it is a map for attackers). | Works offline; the AI call is opt-in and sends only the parts the change touches. | Private repos still decide who reads the model. |
 | A hostile diff misuses the user's own Claude Code during `review --via claude-cli`. | No tools, servers, settings or attachments; empty folder; `@` replaced in all repository text. | Trust in Claude Code to honour its own options. |
+| Hostile code steers `draft`, or `draft` sends too much. | Status, IDs and evidence are Ammit's; new files only; tracked files only, shown before sending. | Real quotes under a wrong claim, missing threats, secrets in an unknown format. A person must read list and draft. |
 | A crafted ref name turns into a git option or a shell command. | No shell, fixed arguments, checked refs, commit hashes only. | Bugs in git itself. |
 | The action or a hook gets too many rights. | Read-only rights, pinned actions, fixed commands, tests that read these files. | The rights the calling workflow grants. |
 
@@ -126,7 +137,8 @@ The full list is `threats/model.toml` in this repository, so Ammit checks itself
    threat model. Tests.
 2. [x] `diff`, GitHub Action, pre-commit hooks.
 3. [x] `review` with an optional model call (Claude Code CLI or an OpenAI-compatible server), Claude Code skill, agent and hook.
-4. [ ] Use it in other projects. Article and video. Signed releases.
+4. [x] `draft` with a guided skill, coverage warnings in `check`.
+5. [ ] Use it in other projects. Article and video. Signed releases.
 
 ## Prior art (checked 2026-12-21)
 

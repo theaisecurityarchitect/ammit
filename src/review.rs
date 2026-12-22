@@ -89,7 +89,7 @@ pub struct Prompt {
 /// also covers people who paste the printed prompt into a tool like that.
 // ammit: mitigates T-008 (repository text is fenced as data and cannot leave its block)
 // ammit: mitigates T-017 (no `@path` from the repository reaches the reviewer)
-fn fence(data: &str) -> String {
+pub(crate) fn fence(data: &str) -> String {
     let lower = data.to_ascii_lowercase();
     let mut out = String::with_capacity(data.len());
     let mut last = 0;

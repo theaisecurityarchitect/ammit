@@ -205,6 +205,22 @@ pub fn changed_files(root: &Path, commit: &str) -> Result<Vec<(Change, String)>,
     Ok(files)
 }
 
+/// The files git tracks, with paths relative to `root`. Ignored files such as `.env`
+/// are not in this list.
+pub fn tracked_files(root: &Path) -> Result<Vec<String>, GitError> {
+    let what = "list the tracked files";
+    let out = run(root, &["ls-files", "--cached", "-z"], MAX_LIST_BYTES, what)?
+        .ok_or(GitError::Failed(what))?;
+    let mut files: Vec<String> = out
+        .split(|b| *b == 0)
+        .filter(|f| !f.is_empty())
+        .map(|f| String::from_utf8_lossy(f).to_string())
+        .collect();
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
 /// The textual diff between the commit and the working tree, cut at `max` bytes.
 /// Returns the text and whether it was cut. External diff tools and text
 /// converters named in the repository are never run.

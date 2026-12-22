@@ -11,6 +11,7 @@ pub mod claude_cli;
 pub mod context;
 pub mod date;
 pub mod diff;
+pub mod draft;
 pub mod git;
 pub mod model;
 pub mod openai_api;

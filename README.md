@@ -36,7 +36,8 @@ You need Rust 1.88 or later.
 cargo install --locked --git https://github.com/theaisecurityarchitect/ammit
 ```
 
-Then run `ammit init` in your repository.
+Then run `ammit init` in your repository for a commented starter file, or let an AI
+model [propose a first draft](#a-first-threat-model-ammit-draft).
 
 ## Commands
 
@@ -45,10 +46,43 @@ Then run `ammit init` in your repository.
 | `ammit init` | Writes a starter `threats/model.toml`. |
 | `ammit check [--format text\|json\|sarif]` | The gate. Exit code 1 on errors. SARIF works with GitHub code scanning. |
 | `ammit diff --base REF [--approved ID,...] [--format text\|json\|sarif]` | Compares with the threat model at a git commit. Exit code 1 when the change weakens it. |
+| `ammit draft [PATH...] [--via claude-cli\|openai-api [--yes] \| --prompt-only]` | Shows which files an AI model would read, or asks it for a first threat model. |
 | `ammit context PATH...` | Lists the threats and protections for the files you are about to change. Useful for people and for coding agents. |
 | `ammit review --base REF [--via claude-cli\|openai-api \| --prompt-only]` | Writes a prompt for an AI reviewer, or asks a model for suggestions. Never changes an exit code. |
 
 Exit codes: 0 passed, 1 `check` or `diff` found errors, 2 Ammit could not run.
+
+## A first threat model: `ammit draft`
+
+```sh
+ammit draft                      # lists the files a model would read; sends nothing
+ammit draft --via claude-cli     # shows the list, asks, then sends
+ammit check                      # fails until you have decided about every threat
+```
+
+The AI model proposes components, data flows, trust boundaries and threats. Ammit
+writes them to `threats/model.toml`. If you already have a model, the additions go to
+`threats/draft.toml` instead. Ammit never writes to an existing file.
+
+What Ammit does itself:
+
+- **It chooses the files.** Only files git tracks: source code, workflows, project files
+  and the README. Tests, links, large files and files that look like they hold a secret
+  stay out. The secret check knows common patterns only, so read the list. One request
+  holds at most 400 KB; for more, run it per folder: `ammit draft --via claude-cli src/api/`.
+- **It checks the evidence.** Each threat must quote a line of code. If the quote is not
+  in the code that was sent, the threat is dropped. This proves that the line exists, not
+  that the threat is real.
+- **It sets every status to `open`** and gives out the IDs.
+- **It lists the gaps:** components without a threat, STRIDE categories nobody proposed
+  anything for, files the model did not see.
+
+You decide about each threat: protect it and add markers, accept it with a reason, or
+delete it. A draft misses things and gets things wrong. It is a start, not a finished
+threat model.
+
+Which model is asked works as in [`ammit review`](#ai-reviewer-ammit-review). Outside a
+terminal, `--via` also needs `--yes`.
 
 ## What a change does to the model: `ammit diff`
 
@@ -177,16 +211,17 @@ its suggestions as hints.
 ## Claude Code
 
 [integrations/claude-code/](integrations/claude-code/) has a skill that runs
-`ammit context` before edits, a read-only reviewer agent, and a hook that runs
-`ammit check` after edits.
+`ammit context` before edits, a skill that goes through a first draft with you threat by
+threat, a read-only reviewer agent, and a hook that runs `ammit check` after edits.
 
 ## What Ammit does not do
 
 - It checks that evidence exists, not that the protection works. A marker on the
   wrong function still counts; people review marker changes in the diff.
-- It does not find threats for you. People write the model; the AI reviewer only
-  suggests.
-- `diff` and `review` need git and a checkout that contains the base commit.
+- It does not know which threats are real or whether the list is complete. `draft` and
+  `review` only suggest; people decide.
+- `diff` and `review` need git and a checkout that contains the base commit. `draft`
+  needs git.
 
 ## Ammit checks itself
 

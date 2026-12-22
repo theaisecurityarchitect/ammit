@@ -832,3 +832,140 @@ fn check_warns_about_code_and_components_outside_the_model() {
     let (_, out) = run(&r, &["check"]);
     assert!(!out.contains("warning["), "{out}");
 }
+
+/// A stand-in for `claude` that keeps its input in `seen` and gives a fixed answer.
+#[cfg(unix)]
+fn fake_claude(bin: &Repo, seen: &Repo, answer: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let reply = serde_json::json!({
+        "type": "result", "subtype": "success", "is_error": false, "result": answer,
+    });
+    bin.write("reply.json", &reply.to_string()).write(
+        "script",
+        &format!(
+            "#!/bin/sh\ncat > '{}/stdin'\ncat '{}/reply.json'\n",
+            seen.path().display(),
+            bin.path().display()
+        ),
+    );
+    let fake = bin.path().join("claude");
+    // Copied by another process: a file this test wrote itself can be "busy" on Linux.
+    let copied = Command::new("cp")
+        .arg(bin.path().join("script"))
+        .arg(&fake)
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    format!(
+        "{}:{}",
+        bin.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
+
+#[cfg(unix)]
+#[test] // ammit: verifies T-021, T-022
+fn draft_sends_only_listed_files_after_a_yes_and_never_overwrites() {
+    let (repo, bin, seen) = (Repo::new(), Repo::new(), Repo::new());
+    repo.write("src/a.js", "export const run = (q) => db.query(q)\n")
+        .write("src/a.test.js", "TEST_CODE\n")
+        .write(".env.production", "ENV_CONTENT=1\n")
+        .write(
+            "src/key.js",
+            &format!("const k = \"ghp_{}\"\n", "a".repeat(36)),
+        )
+        .write("notes.txt", "NOTE_CONTENT\n");
+    std::os::unix::fs::symlink("/etc/hosts", repo.path().join("src/link.js")).unwrap();
+    git(&repo, &["init", "-q"]);
+    commit_all(&repo, "code");
+    repo.write("src/untracked.js", "UNTRACKED_CONTENT\n");
+
+    let answer = r#"{"description": "d",
+      "components": [{"id": "api", "name": "API", "paths": ["src/"]}],
+      "threats": [
+        {"title": "Query from outside", "stride": ["tampering"], "severity": "high",
+         "components": ["api"], "why": "w", "status": "mitigated",
+         "evidence": [{"file": "src/a.js", "quote": "db.query(q)"}]},
+        {"title": "Made up", "stride": ["spoofing"], "severity": "high",
+         "components": ["api"], "evidence": [{"file": "src/a.js", "quote": "login(user, pw)"}]}]}"#;
+    let path = fake_claude(&bin, &seen, answer);
+    let draft = |extra: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ammit"))
+            .args(["draft", "--root"])
+            .arg(repo.path())
+            .args(extra)
+            .env("PATH", &path)
+            .env_remove("AMMIT_REVIEW_MODEL")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        (out.status.code(), text)
+    };
+    let sent = seen.path().join("stdin");
+    let model_file = repo.path().join("threats/model.toml");
+
+    let (code, text) = draft(&[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("Nothing was sent"), "{text}");
+    assert!(text.contains("  src/a.js (38)"), "{text}");
+    assert!(
+        text.contains("src/key.js: looks like it holds a key"),
+        "{text}"
+    );
+    assert!(text.contains(".env.production: may hold secrets"), "{text}");
+    assert_eq!(draft(&["--via", "claude-cli", "--prompt-only"]).0, Some(0));
+    // No terminal and no --yes: nobody agreed.
+    let (code, text) = draft(&["--via", "claude-cli"]);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(!sent.exists() && !model_file.exists());
+
+    let (code, text) = draft(&["--via", "claude-cli", "--yes"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(
+        text.contains("\"Made up\": its quote is not in the code"),
+        "{text}"
+    );
+    let prompt = fs::read_to_string(&sent).unwrap();
+    assert!(prompt.contains("1| export const run"), "{prompt}");
+    for private in [
+        "TEST_CODE",
+        "ENV_CONTENT",
+        "ghp_",
+        "NOTE_CONTENT",
+        "UNTRACKED_CONTENT",
+        "localhost",
+    ] {
+        assert!(!prompt.contains(private), "{private} was sent");
+    }
+    let first = fs::read_to_string(&model_file).unwrap();
+    assert!(first.contains("status = \"open\"") && !first.contains("mitigated\"\n[["));
+    assert!(
+        first.contains("# Seen at src/a.js:1: db.query(q)"),
+        "{first}"
+    );
+    // Nobody has decided yet, so the gate stays closed.
+    let (code, text) = run(&repo, &["check"]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("threat-open"), "{text}");
+
+    // A second draft goes next to the model, a third one is refused before sending.
+    bin.write(
+        "reply.json",
+        &serde_json::json!({
+            "type": "result", "subtype": "success", "is_error": false,
+            "result": answer.replace("Query from outside", "Another one"),
+        })
+        .to_string(),
+    );
+    let (code, text) = draft(&["--via", "claude-cli", "--yes"]);
+    assert_eq!(code, Some(0), "{text}");
+    let added = fs::read_to_string(repo.path().join("threats/draft.toml")).unwrap();
+    assert!(added.contains("id = \"T-002\""), "{added}");
+    fs::remove_file(&sent).unwrap();
+    assert_eq!(draft(&["--via", "claude-cli", "--yes"]).0, Some(2));
+    assert!(!sent.exists());
+    assert_eq!(fs::read_to_string(&model_file).unwrap(), first);
+}

@@ -45,6 +45,11 @@ name = "AI reviewer: prompt, answer parsing, and the two ways to ask a model"
 paths = ["src/review.rs", "src/child.rs", "src/claude_cli.rs", "src/openai_api.rs"]
 
 [[component]]
+id = "draft"
+name = "First draft of a threat model, proposed by an AI model"
+paths = ["src/draft.rs"]
+
+[[component]]
 id = "integrations"
 name = "GitHub Action, pre-commit hooks and editor integrations"
 paths = ["action.yml", ".pre-commit-hooks.yaml", "integrations/"]
@@ -253,7 +258,7 @@ severity = "medium"
 components = ["integrations"]
 assets = ["verdict"]
 status = "mitigated"
-mitigation = "The reviewer agent is limited to Read, Grep and Glob. The hook runs the fixed command `ammit check` and ignores its input. The skill pre-approves only `ammit context` and tells the agent to leave the model to people."
+mitigation = "The reviewer agent is limited to Read, Grep and Glob. The hook runs the fixed command `ammit check` and ignores its input. The skills pre-approve only `ammit context` and the `ammit draft` that sends nothing, and tell the agent to leave decisions to people."
 
 [[threat]]
 id = "T-017"
@@ -293,6 +298,36 @@ components = ["diff", "integrations"]
 assets = ["verdict"]
 status = "mitigated"
 mitigation = "Approvals come only from the command line, never from a file in the repository; the action's own workflow takes them from a repository variable. Each approval names one threat or the policy, there is no word for everything, approved weakenings stay visible as warnings, and an approval that matches nothing is reported. Workflow files need a code owner's review."
+
+[[threat]]
+id = "T-021"
+title = "`ammit draft` sends secrets, private files or more code than the user expected"
+stride = ["information-disclosure"]
+severity = "high"
+components = ["draft", "cli"]
+assets = ["model-content", "api-key"]
+status = "mitigated"
+mitigation = "Nothing is sent without --via. Ammit shows every file and its size first and waits for a yes; without a terminal it needs --yes. It reads only files git tracks, no links, and leaves out files whose name or content looks like a secret. One request holds at most 400 KB. The secret check knows common patterns only, so the list still needs a look."
+
+[[threat]]
+id = "T-022"
+title = "Hostile code steers the draft: closed threats, invented evidence, extra TOML entries, or a replaced threat model"
+stride = ["tampering", "elevation-of-privilege"]
+severity = "high"
+components = ["draft"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "The model gets no tools. Ammit gives out IDs, writes every status as open, keeps only threats whose quote it finds in the code that was sent, limits how many there are, escapes all text and reads the result back before writing. It creates one new file and never writes to an existing one."
+
+[[threat]]
+id = "T-023"
+title = "The draft misses or invents threats, and people take it for a finished threat model"
+stride = ["repudiation"]
+severity = "medium"
+components = ["draft", "integrations"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "Every threat starts as open, so `ammit check` fails until a person has decided. The summary lists what was dropped, components and STRIDE categories without a threat, and files the model did not see, and says that the draft can be wrong. The skill leaves every decision to the user. Nobody can check by program that a draft is complete."
 
 [[threat]]
 id = "T-024"

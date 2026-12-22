@@ -1,6 +1,6 @@
 use ammit::model::{DEFAULT_MODEL_PATH, MAX_MODEL_BYTES, Model};
-use ammit::{check, context, date, diff, git, openai_api, output, review, scan};
-use std::io::Write;
+use ammit::{check, context, date, diff, draft, git, openai_api, output, review, scan};
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -13,6 +13,8 @@ Usage:
                 [--approved ID,...]
   ammit review  --base REF [--root DIR] [--model FILE] [--format text|json]
                 [--via claude-cli|openai-api | --prompt-only]
+  ammit draft   [--root DIR] [--model FILE] [--via claude-cli|openai-api [--yes] | --prompt-only]
+                [PATH...]
   ammit context [--root DIR] [--model FILE] [--format text|json] PATH...
   ammit init    [--root DIR]
   ammit --version
@@ -23,6 +25,8 @@ threats (or the policy) through, for someone who may decide that. `review` write
 `--via claude-cli` asks through your installed Claude Code. `--via openai-api` asks
 an OpenAI-compatible server (for example with Qwen) through `curl`; it needs
 AMMIT_REVIEW_URL and AMMIT_REVIEW_MODEL, and AMMIT_REVIEW_API_KEY if there is a key.
+`draft` shows which files an AI model would read and, with `--via`, asks it for a first
+threat model. Every threat starts as open; a person decides. Existing files stay as they are.
 The reviewer only suggests; it never changes an exit code.
 
 Exit codes: 0 passed, 1 check or diff found errors, 2 Ammit could not run.";
@@ -34,6 +38,7 @@ struct Args {
     format: String,
     base: Option<String>,
     prompt_only: bool,
+    yes: bool,
     approved: Vec<String>,
     via: Option<review::Via>,
     paths: Vec<String>,
@@ -49,6 +54,7 @@ fn parse_args() -> Result<Args, String> {
         format: "text".into(),
         base: None,
         prompt_only: false,
+        yes: false,
         approved: Vec::new(),
         via: None,
         paths: Vec::new(),
@@ -60,6 +66,7 @@ fn parse_args() -> Result<Args, String> {
             "--format" => args.format = it.next().ok_or("--format needs text, json or sarif")?,
             "--base" => args.base = Some(it.next().ok_or("--base needs a git ref")?),
             "--prompt-only" => args.prompt_only = true,
+            "--yes" => args.yes = true,
             "--approved" => {
                 args.approved =
                     diff::parse_approved(&it.next().ok_or("--approved needs threat IDs")?)?;
@@ -97,6 +104,7 @@ fn main() -> ExitCode {
         "check" => run_check(&args),
         "diff" => run_diff(&args),
         "review" => run_review(&args),
+        "draft" => run_draft(&args),
         "context" => run_context(&args),
         "init" => run_init(&args),
         other => {
@@ -272,13 +280,7 @@ fn run_review(args: &Args) -> ExitCode {
         let (patch, patch_cut) =
             git::patch(&args.root, &commit, review::MAX_PATCH_BYTES).map_err(|e| e.to_string())?;
         let checked = check::check(&model, &scanned, date::today());
-        let wanted = env_text("AMMIT_REVIEW_MODEL");
-        if args.via == Some(review::Via::OpenAiApi) && wanted.is_none() {
-            return Err(
-                "--via openai-api needs AMMIT_REVIEW_MODEL, the server's name for the model".into(),
-            );
-        }
-        let name = review::model_name(wanted.as_deref())?;
+        let name = wanted_model(args)?;
         let input = review::ReviewInput {
             system_name: model.system.name.clone(),
             base: report.base.clone(),
@@ -307,23 +309,55 @@ fn run_review(args: &Args) -> ExitCode {
             say(out.trim_end());
             ExitCode::SUCCESS
         }
-        review::Plan::Send(review::Via::ClaudeCli) => {
-            announce(&prompt, &name, "Claude through the `claude` command");
-            let answer = ammit::claude_cli::ask(&prompt, &name);
+        review::Plan::Send(via) => {
+            let answer = ask_model(
+                via,
+                &prompt,
+                &name,
+                "the diff and the threats of the touched components",
+            );
             show_review(answer, &name, input.patch_cut, json)
         }
-        review::Plan::Send(review::Via::OpenAiApi) => {
+    }
+}
+
+/// The name of the model to ask, from the environment or the default.
+fn wanted_model(args: &Args) -> Result<String, String> {
+    let wanted = env_text("AMMIT_REVIEW_MODEL");
+    if args.via == Some(review::Via::OpenAiApi) && wanted.is_none() {
+        return Err(
+            "--via openai-api needs AMMIT_REVIEW_MODEL, the server's name for the model".into(),
+        );
+    }
+    review::model_name(wanted.as_deref())
+}
+
+/// Says on stderr what leaves the machine, then sends it.
+fn ask_model(
+    via: review::Via,
+    prompt: &review::Prompt,
+    name: &str,
+    what: &str,
+) -> Result<String, String> {
+    let announce = |target: &str| {
+        eprintln!(
+            "ammit: sending {what} ({} bytes) to {target}, model {name}",
+            prompt.system.len() + prompt.user.len()
+        );
+    };
+    match via {
+        review::Via::ClaudeCli => {
+            announce("Claude through the `claude` command");
+            ammit::claude_cli::ask(prompt, name)
+        }
+        review::Via::OpenAiApi => {
             let (url, key) = (
                 env_text("AMMIT_REVIEW_URL"),
                 env_text("AMMIT_REVIEW_API_KEY"),
             );
-            let answer = openai_api::Server::from_values(url.as_deref(), key.as_deref()).and_then(
-                |server| {
-                    announce(&prompt, &name, &server.describe());
-                    openai_api::ask(&prompt, &name, &server)
-                },
-            );
-            show_review(answer, &name, input.patch_cut, json)
+            let server = openai_api::Server::from_values(url.as_deref(), key.as_deref())?;
+            announce(&server.describe());
+            openai_api::ask(prompt, name, &server)
         }
     }
 }
@@ -331,14 +365,6 @@ fn run_review(args: &Args) -> ExitCode {
 /// An environment variable, if it is set and not empty.
 fn env_text(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
-}
-
-/// Says on stderr what is about to leave the machine.
-fn announce(prompt: &review::Prompt, name: &str, target: &str) {
-    eprintln!(
-        "ammit: sending the diff and the threats of the touched components ({} bytes) to {target}, model {name}",
-        prompt.system.len() + prompt.user.len()
-    );
 }
 
 fn show_review(
@@ -362,6 +388,116 @@ fn show_review(
             ExitCode::from(2)
         }
     }
+}
+
+/// A first threat model, proposed by an AI model. Writes one new file, never an old one.
+fn run_draft(args: &Args) -> ExitCode {
+    match draft_model(args) {
+        Ok(text) => {
+            say(text.trim_end());
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            eprintln!("ammit: {msg}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn draft_model(args: &Args) -> Result<String, String> {
+    if args.format != "text" {
+        return Err("draft has only text output".into());
+    }
+    let path = model_path(args);
+    let known = if path.exists() {
+        Some(Model::load(&path).map_err(|e| format!("{e} (fix it before drafting more)"))?)
+    } else {
+        None
+    };
+    // With a model in place, the proposals go next to it.
+    let target = match known {
+        Some(_) => path.with_file_name("draft.toml"),
+        None => path,
+    };
+    if target.exists() {
+        return Err(format!(
+            "{} already exists; finish or delete it first. Nothing was sent",
+            target.display()
+        ));
+    }
+    let tracked = git::tracked_files(&args.root).map_err(|e| e.to_string())?;
+    let exclude = known.as_ref().map_or(&[][..], |m| &m.scan.exclude);
+    let selection = draft::select(&args.root, &tracked, exclude, &args.paths);
+    if selection.files.is_empty() {
+        return Err("found no source files that git tracks here".into());
+    }
+    let shown = draft::selection_text(&selection);
+    let prompt = draft::build_prompt(&selection, known.as_ref());
+    if args.prompt_only {
+        return Ok(review::prompt_text(&prompt, "--prompt-only was given"));
+    }
+    let Some(via) = args.via else {
+        return Ok(format!(
+            "{shown}\nNothing was sent. To ask a model, add --via claude-cli or --via openai-api."
+        ));
+    };
+    let name = wanted_model(args)?;
+    // ammit: mitigates T-021 (the list is shown and confirmed before anything is sent)
+    eprint!("{shown}");
+    if !args.yes && !confirmed() {
+        return Err("not confirmed; nothing was sent. Outside a terminal, add --yes".into());
+    }
+    let answer = ask_model(via, &prompt, &name, "these files")
+        .map_err(|e| format!("the draft did not work: {e}"))?;
+    let marked: Vec<String> = scan::scan(&args.root, exclude, None)
+        .map_err(|e| format!("cannot scan {}: {e}", args.root.display()))?
+        .markers
+        .into_iter()
+        .map(|m| m.threat)
+        .collect();
+    let proposal = draft::parse_answer(&answer, &selection, known.as_ref(), &marked)?;
+    let summary = draft::summary(&proposal, &selection, known.as_ref());
+    if proposal.threats.is_empty() {
+        return Ok(format!(
+            "No threat could be kept, no file written.\n{summary}"
+        ));
+    }
+    let system = args
+        .root
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+        .unwrap_or_else(|| "My system".into());
+    let toml = draft::to_toml(&proposal, &system, known.is_some())?;
+    if let Some(dir) = target.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    // `create_new` fails if the file appeared in the meantime.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .and_then(|mut f| f.write_all(toml.as_bytes()))
+        .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
+    Ok(format!(
+        "Wrote {}, proposed by {name}.\n{summary}",
+        target.display()
+    ))
+}
+
+/// Asks on the terminal. Without one there is nobody to ask.
+fn confirmed() -> bool {
+    if !std::io::stdin().is_terminal() {
+        return false;
+    }
+    eprint!("Send these files? [y/N] ");
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).is_ok()
+        && matches!(
+            answer.trim().to_lowercase().as_str(),
+            "y" | "yes" | "j" | "ja"
+        )
 }
 
 fn run_context(args: &Args) -> ExitCode {
