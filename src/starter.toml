@@ -10,6 +10,7 @@ description = "What the system does, in one or two sentences."
 fail_on_open = "low"          # open threats at or above this severity fail the check
 require_test_evidence = true  # a mitigated threat needs a test or CI step that checks it
 max_accept_days = 180         # longest time a risk may stay accepted
+strict_diff = true            # `ammit diff` fails when a change weakens this model
 
 [scan]
 exclude = []                  # path prefixes that are not scanned for markers
@@ -42,7 +43,8 @@ status = "open"
 
 # `ammit diff --base main` compares this file with an earlier commit.
 #
-# A threat that no longer applies needs a reason, or the diff fails:
+# A threat that no longer applies needs a reason, and someone who approves the
+# removal with `ammit diff --base main --approved T-002`:
 #   [[removed]]
 #   id = "T-002"
 #   reason = "The upload feature was deleted."

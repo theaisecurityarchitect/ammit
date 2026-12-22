@@ -348,7 +348,7 @@ fn diff_fails_when_a_threat_disappears_without_a_reason() {
     commit_all(&repo, "hide it");
     assert_eq!(run(&repo, &["diff", "--base", "HEAD~1"]).0, 1);
 
-    // With a recorded reason the removal is allowed and shown.
+    // A recorded reason alone is not enough: the change itself could have made it up.
     repo.write(
         "threats/model.toml",
         &model(
@@ -356,8 +356,12 @@ fn diff_fails_when_a_threat_disappears_without_a_reason() {
         ),
     );
     let (code, out) = run(&repo, &["diff", "--base", "HEAD~1"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("error[threat-removed]"), "{out}");
+    // Someone outside the change approves it; it stays visible.
+    let (code, out) = run(&repo, &["diff", "--base", "HEAD~1", "--approved", "T-001"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("note[threat-removed]"), "{out}");
+    assert!(out.contains("warning[threat-removed]"), "{out}");
 }
 
 // ammit: verifies T-001
@@ -371,7 +375,7 @@ fn diff_reports_downgrades_and_deleted_markers() {
     repo.write("threats/model.toml", &model(&accepted))
         .write("tests/t.rs", "#[test]\nfn t() {}\n");
     let (code, out) = run(&repo, &["diff", "--base", "HEAD", "--format", "json"]);
-    assert_eq!(code, 0, "{out}");
+    assert_eq!(code, 1, "{out}");
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     let rules: Vec<&str> = v["findings"]
         .as_array()
@@ -381,13 +385,42 @@ fn diff_reports_downgrades_and_deleted_markers() {
         .collect();
     assert!(rules.contains(&"status-downgraded"), "{out}");
     assert!(rules.contains(&"marker-removed"), "{out}");
-    assert_eq!(v["passed"], true);
+    assert_eq!(v["passed"], false);
 
     // SARIF works for diff as well.
     let (_, sarif) = run(&repo, &["diff", "--base", "HEAD", "--format", "sarif"]);
     let v: serde_json::Value = serde_json::from_str(&sarif).unwrap();
     assert_eq!(v["version"], "2.1.0");
     assert!(!v["runs"][0]["results"].as_array().unwrap().is_empty());
+}
+
+// ammit: verifies T-001, T-020
+#[test]
+fn a_made_up_acceptance_does_not_get_a_missing_protection_past_the_gate() {
+    let repo = base_repo();
+    // Protection, markers and test go; the threat is "accepted" with an invented owner.
+    // The same change also tries to switch the strict mode off.
+    let accepted = MITIGATED.replace(
+        "status = \"mitigated\"",
+        "status = \"accepted\"\nreason = \"fine\"\nowner = \"Nobody\"\nexpires = \"2027-03-01\"",
+    );
+    let off = "[policy]\nstrict_diff = false\nrequire_test_evidence = false\n";
+    repo.write("threats/model.toml", &model(&format!("{off}{accepted}")))
+        .write("src/lib.rs", "fn verify() {}\n")
+        .write("tests/t.rs", "#[test]\nfn t() {}\n");
+    assert_eq!(run(&repo, &["check"]).0, 0);
+    let (code, out) = run(&repo, &["diff", "--base", "HEAD"]);
+    assert_eq!(code, 1, "{out}");
+    for rule in ["status-downgraded", "marker-removed", "policy-weakened"] {
+        assert!(out.contains(&format!("error[{rule}]")), "{rule}: {out}");
+    }
+    // Approving the threat does not approve the looser policy.
+    let approve = |what: &str| run(&repo, &["diff", "--base", "HEAD", "--approved", what]);
+    assert_eq!(approve("T-001").0, 1);
+    assert_eq!(approve("T-001,policy").0, 0);
+    assert_eq!(approve("everything").0, 2);
+    // The GitHub Action passes an empty value when nothing is approved.
+    assert_eq!(approve("").0, 1);
 }
 
 // ammit: verifies T-012

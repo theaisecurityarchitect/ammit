@@ -2,12 +2,12 @@
 //!
 //! The model of the base commit is the reference. A change that weakens the model
 //! (a threat gone, a status downgraded, an acceptance stretched, a marker deleted)
-//! is reported, so it cannot hide inside a large pull request. Like `check`, this is
-//! deterministic.
+//! is an error, unless someone outside the change approved it (`--approved`) or strict
+//! mode was already off (`strict_diff = false`). Like `check`, this is deterministic.
 
 use crate::check::{Finding, Level};
 use crate::date;
-use crate::model::{Model, Status, path_matches};
+use crate::model::{Model, Status, is_valid_id, path_matches};
 use crate::scan::{Kind, Marker};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -37,9 +37,82 @@ impl DiffReport {
     }
 }
 
+/// Findings that mean: this change makes the model or its evidence weaker.
+const WEAKENING: &[&str] = &[
+    "threat-removed",
+    "status-downgraded",
+    "acceptance-extended",
+    "severity-lowered",
+    "marker-removed",
+    "policy-weakened",
+    "scan-narrowed",
+];
+
+/// The word that approves a looser `[policy]` or `[scan]` section.
+const POLICY: &str = "policy";
+
+/// Reads `--approved`: threat IDs and the word `policy`, separated by commas or spaces.
+pub fn parse_approved(text: &str) -> Result<Vec<String>, String> {
+    text.split([',', ' '])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            if w == POLICY || is_valid_id(w) {
+                Ok(w.to_string())
+            } else {
+                Err("--approved takes threat IDs like T-001 and the word `policy`".to_string())
+            }
+        })
+        .collect()
+}
+
+/// In strict mode a weakening stops the change. Only `approved` lets it pass, and that
+/// comes from the command line, never from a file the change could edit.
+// ammit: mitigates T-001 (weakening is an error; the setting before the change counts too)
+// ammit: mitigates T-020 (approvals name one threat, stay visible, and are reported when unused)
+fn enforce(strict: bool, approved: &[String], findings: &mut Vec<Finding>) {
+    let mut used: Vec<&String> = Vec::new();
+    for f in findings.iter_mut() {
+        if !strict || !WEAKENING.contains(&f.rule) {
+            continue;
+        }
+        let subject = f.threat.as_deref().unwrap_or(POLICY);
+        match approved.iter().find(|a| *a == subject) {
+            Some(a) => {
+                used.push(a);
+                f.level = Level::Warning;
+                f.message.push_str(" (approved with --approved)");
+            }
+            None => {
+                f.level = Level::Error;
+                f.message = format!(
+                    "{}. If this is intended, someone who may decide it runs diff with `--approved {subject}`",
+                    f.message.trim_end_matches('.')
+                );
+            }
+        }
+    }
+    let unused: Vec<Finding> = approved
+        .iter()
+        .filter(|a| !used.contains(a))
+        .map(|a| {
+            Finding::new(
+                "approval-unused",
+                Level::Note,
+                format!("`--approved {a}` matches nothing in this change; take it back so it cannot cover a later one"),
+            )
+        })
+        .collect();
+    findings.extend(unused);
+}
+
 /// Compares the base model with the current one. `base` is `None` when the base
 /// commit has no threat model yet.
-pub fn compare(base: Option<&Model>, head: &Model, changes: &Changes) -> Vec<Finding> {
+pub fn compare(
+    base: Option<&Model>,
+    head: &Model,
+    changes: &Changes,
+    approved: &[String],
+) -> Vec<Finding> {
     let mut findings = Vec::new();
     let Some(base) = base else {
         findings.push(Finding::new(
@@ -85,12 +158,15 @@ pub fn compare(base: Option<&Model>, head: &Model, changes: &Changes) -> Vec<Fin
             }
             continue;
         };
-        if old.status == Status::Mitigated && new.status != Status::Mitigated {
+        // Accepted to transferred drops the end date, so it counts as a step down too.
+        if (old.status == Status::Mitigated && new.status != Status::Mitigated)
+            || (old.status == Status::Accepted && new.status == Status::Transferred)
+        {
             findings.push(
                 Finding::new(
                     "status-downgraded",
                     Level::Warning,
-                    format!("{} went from mitigated to {}", old.id, new.status),
+                    format!("{} went from {} to {}", old.id, old.status, new.status),
                 )
                 .threat(&old.id),
             );
@@ -144,6 +220,7 @@ pub fn compare(base: Option<&Model>, head: &Model, changes: &Changes) -> Vec<Fin
     if new.fail_on_open > old.fail_on_open
         || (old.require_test_evidence && !new.require_test_evidence)
         || new.max_accept_days > old.max_accept_days
+        || (old.strict_diff && !new.strict_diff)
     {
         findings.push(Finding::new(
             "policy-weakened",
@@ -152,8 +229,24 @@ pub fn compare(base: Option<&Model>, head: &Model, changes: &Changes) -> Vec<Fin
         ));
     }
 
+    let hidden: Vec<&str> = head
+        .scan
+        .exclude
+        .iter()
+        .filter(|p| !base.scan.exclude.iter().any(|b| path_matches(b, p)))
+        .map(String::as_str)
+        .collect();
+    if !hidden.is_empty() {
+        findings.push(Finding::new(
+            "scan-narrowed",
+            Level::Warning,
+            format!("[scan] now leaves out more: {}", hidden.join(", ")),
+        ));
+    }
+
     removed_markers(changes, &mut findings);
     new_files(base, head, changes, &mut findings);
+    enforce(old.strict_diff || new.strict_diff, approved, &mut findings);
     findings.sort_by(|a, b| b.level.cmp(&a.level).then_with(|| a.threat.cmp(&b.threat)));
     findings
 }
@@ -257,7 +350,13 @@ paths = ["src/"]
     }
 
     fn rules(base: &str, head: &str, changes: &Changes) -> Vec<(&'static str, Level)> {
-        compare(Some(&model(base)), &model(head), changes)
+        // These tests look at what is found; the strict mode has its own tests.
+        let lenient = |text: &str| {
+            let mut m = model(text);
+            m.policy.strict_diff = false;
+            m
+        };
+        compare(Some(&lenient(base)), &lenient(head), changes, &[])
             .iter()
             .map(|f| (f.rule, f.level))
             .collect()
@@ -396,8 +495,101 @@ paths = ["src/"]
 
     #[test]
     fn no_base_model_is_only_a_note() {
-        let f = compare(None, &model(""), &Changes::default());
+        let f = compare(None, &model(""), &Changes::default(), &[]);
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].level, Level::Note);
+    }
+
+    fn strict(base: &str, head: &str, changes: &Changes, ok: &str) -> Vec<(&'static str, Level)> {
+        let ok = parse_approved(ok).unwrap();
+        compare(Some(&model(base)), &model(head), changes, &ok)
+            .iter()
+            .map(|f| (f.rule, f.level))
+            .collect()
+    }
+
+    #[test] // ammit: verifies T-001
+    fn weakening_stops_the_change_and_cannot_switch_that_off_for_itself() {
+        let none = Changes::default();
+        let base = threat("T-001", MITIGATED);
+        let accepted = threat(
+            "T-001",
+            "status = \"accepted\"\nreason = \"r\"\nowner = \"o\"\nexpires = \"2027-01-01\"",
+        );
+        let transferred = threat(
+            "T-001",
+            "status = \"transferred\"\nto = \"x\"\nreason = \"r\"",
+        );
+        let removed = "[[removed]]\nid = \"T-001\"\nreason = \"made up\"\nowner = \"o\"\n";
+        let off = "[policy]\nstrict_diff = false\n";
+        for (before, after, rule) in [
+            (base.as_str(), accepted.as_str(), "status-downgraded"),
+            (&accepted, &transferred, "status-downgraded"),
+            (&base, removed, "threat-removed"),
+            (&base, &base.replace("high", "low"), "severity-lowered"),
+            (
+                "",
+                "[policy]\nrequire_test_evidence = false\n",
+                "policy-weakened",
+            ),
+            ("", "[scan]\nexclude = [\"src/\"]\n", "scan-narrowed"),
+            ("", off, "policy-weakened"),
+        ] {
+            assert_eq!(
+                strict(before, after, &none, ""),
+                vec![(rule, Level::Error)],
+                "{after}"
+            );
+        }
+        // Switching strict mode off in the same change does not help.
+        let both = format!("{off}{accepted}");
+        let found = strict(&base, &both, &none, "");
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|(_, l)| *l == Level::Error), "{found:?}");
+        // Switching it on applies at once.
+        let loose = format!("{off}{base}");
+        assert_eq!(
+            strict(&loose, &accepted, &none, ""),
+            vec![("status-downgraded", Level::Error)]
+        );
+        // Off before and after: a warning, as the project chose earlier.
+        assert_eq!(
+            strict(&loose, &both, &none, ""),
+            vec![("status-downgraded", Level::Warning)]
+        );
+    }
+
+    #[test] // ammit: verifies T-020
+    fn an_approval_covers_only_what_it_names() {
+        let base = format!(
+            "{}{}",
+            threat("T-001", MITIGATED),
+            threat("T-002", MITIGATED)
+        );
+        let open = base.replace(
+            "status = \"mitigated\"\nmitigation = \"m\"",
+            "status = \"open\"",
+        );
+        let none = Changes::default();
+        assert_eq!(
+            strict(&base, &open, &none, "T-001"),
+            vec![
+                ("status-downgraded", Level::Error),
+                ("status-downgraded", Level::Warning)
+            ]
+        );
+        assert_eq!(
+            strict(&base, &base, &none, "T-001, policy"),
+            vec![("approval-unused", Level::Note); 2]
+        );
+        // A threat that vanishes still needs its reason on record.
+        assert_eq!(
+            strict(&threat("T-001", MITIGATED), "", &none, "T-001")[0],
+            ("threat-removed-without-reason", Level::Error)
+        );
+        assert!(parse_approved("").unwrap().is_empty());
+        for bad in ["all", "T-001;T-002", "--x"] {
+            assert!(parse_approved(bad).is_err(), "{bad}");
+        }
     }
 }

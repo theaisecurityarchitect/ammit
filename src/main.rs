@@ -10,6 +10,7 @@ Ammit weighs every change against your threat model.
 Usage:
   ammit check   [--root DIR] [--model FILE] [--format text|json|sarif]
   ammit diff    --base REF [--root DIR] [--model FILE] [--format text|json|sarif]
+                [--approved ID,...]
   ammit review  --base REF [--root DIR] [--model FILE] [--format text|json]
                 [--via claude-cli|openai-api | --prompt-only]
   ammit context [--root DIR] [--model FILE] [--format text|json] PATH...
@@ -17,7 +18,8 @@ Usage:
   ammit --version
 
 `diff` compares with the threat model at a git commit and reports what the change
-weakens. `review` writes a prompt for an AI reviewer and sends nothing by itself.
+weakens. A weaker model stops the change; `--approved T-001,policy` lets the named
+threats (or the policy) through, for someone who may decide that. `review` writes a prompt for an AI reviewer and sends nothing by itself.
 `--via claude-cli` asks through your installed Claude Code. `--via openai-api` asks
 an OpenAI-compatible server (for example with Qwen) through `curl`; it needs
 AMMIT_REVIEW_URL and AMMIT_REVIEW_MODEL, and AMMIT_REVIEW_API_KEY if there is a key.
@@ -32,6 +34,7 @@ struct Args {
     format: String,
     base: Option<String>,
     prompt_only: bool,
+    approved: Vec<String>,
     via: Option<review::Via>,
     paths: Vec<String>,
 }
@@ -46,6 +49,7 @@ fn parse_args() -> Result<Args, String> {
         format: "text".into(),
         base: None,
         prompt_only: false,
+        approved: Vec::new(),
         via: None,
         paths: Vec::new(),
     };
@@ -56,6 +60,10 @@ fn parse_args() -> Result<Args, String> {
             "--format" => args.format = it.next().ok_or("--format needs text, json or sarif")?,
             "--base" => args.base = Some(it.next().ok_or("--base needs a git ref")?),
             "--prompt-only" => args.prompt_only = true,
+            "--approved" => {
+                args.approved =
+                    diff::parse_approved(&it.next().ok_or("--approved needs threat IDs")?)?;
+            }
             "--via" => match it.next().as_deref() {
                 Some("claude-cli") => args.via = Some(review::Via::ClaudeCli),
                 Some("openai-api") => args.via = Some(review::Via::OpenAiApi),
@@ -213,7 +221,7 @@ fn compare_with_base(
             .head_markers
             .extend(scanned.markers.iter().filter(|m| &m.file == path).cloned());
     }
-    let findings = diff::compare(base_model.as_ref(), &model, &changes);
+    let findings = diff::compare(base_model.as_ref(), &model, &changes, &args.approved);
     let report = diff::DiffReport {
         base: base.to_string(),
         base_commit: commit,

@@ -21,9 +21,19 @@ fn rejects_unsigned_payload() { /* ... */ }
 - a marker names a threat that does not exist, or cannot be read.
 
 The check is deterministic. It does not call an AI model, and it gives the same
-answer on every run. The standard build contains no network code.
+answer on every run. Ammit contains no network code.
 
-> Status: early research project, version 0.1. Not yet published.
+> Status: early research project, version 0.1. Not on crates.io.
+
+## Install
+
+You need Rust 1.88 or later.
+
+```sh
+cargo install --locked --git https://github.com/theaisecurityarchitect/ammit
+```
+
+Then run `ammit init` in your repository.
 
 ## Commands
 
@@ -31,7 +41,7 @@ answer on every run. The standard build contains no network code.
 |---|---|
 | `ammit init` | Writes a starter `threats/model.toml`. |
 | `ammit check [--format text\|json\|sarif]` | The gate. Exit code 1 on errors. SARIF works with GitHub code scanning. |
-| `ammit diff --base REF [--format text\|json\|sarif]` | Compares with the threat model at a git commit. Shows what the change weakens. |
+| `ammit diff --base REF [--approved ID,...] [--format text\|json\|sarif]` | Compares with the threat model at a git commit. Exit code 1 when the change weakens it. |
 | `ammit context PATH...` | Lists the threats and protections for the files you are about to change. Useful for people and for coding agents. |
 | `ammit review --base REF [--via claude-cli\|openai-api \| --prompt-only]` | Writes a prompt for an AI reviewer, or asks a model for suggestions. Never changes an exit code. |
 
@@ -45,11 +55,27 @@ with git and compares.
 
 | It finds | Level |
 |---|---|
-| A threat is gone and no `[[removed]]` entry gives a reason | error |
-| A status went from `mitigated` to something weaker | warning |
-| An acceptance was extended, a severity lowered, `[policy]` loosened | warning |
-| A marker was deleted from the changed files | warning |
+| A threat is gone | error |
+| A status got weaker, for example from `mitigated` to `accepted` | error |
+| An acceptance was extended or a severity lowered | error |
+| `[policy]` was loosened, or `[scan]` leaves out more files | error |
+| A marker was deleted from the changed files | error |
 | A new file in a component, with no new threat and no `[[reviewed]]` note | warning |
+
+This is the strict mode, `strict_diff = true` in `[policy]`. It is on unless you switch
+it off; then the errors above become warnings, except for a threat that is gone without a
+reason. The setting from before the change counts too, so a change cannot switch it
+off for itself.
+
+Sometimes a weaker model is right: a feature is gone, a risk is accepted. Then someone
+who may decide that names it outside the change:
+
+```sh
+ammit diff --base main --approved T-004          # or: --approved T-004,policy
+```
+
+An approved point stays visible as a warning. An approval that matches nothing is
+reported, so take it back after use. A removed threat needs a recorded reason as well:
 
 ```toml
 [[removed]]
@@ -64,6 +90,10 @@ owner = "Asan Stefanski"
 ```
 
 Only errors fail the command. Warnings are for the person who reviews the change.
+
+`diff` does not judge texts: someone can reword a threat or keep a marker on code that no
+longer protects anything. Read changes to `threats/` and to workflow files yourself, and
+require a code owner's review for them.
 
 ## GitHub Action
 
@@ -93,8 +123,10 @@ jobs:
 In a private repository without GitHub code scanning, set `upload-sarif: false`. The
 results are still in the job's log.
 
-Inputs: `root` (default `.`), `base` (default: the pull request's base commit) and
-`upload-sarif` (default `true`). The action needs no secrets. Pin it to a full commit
+Inputs: `root` (default `.`), `base` (default: the pull request's base commit),
+`approved` (default empty, see above) and `upload-sarif` (default `true`). Take `approved`
+from a place a pull request cannot change, for example a repository variable:
+`approved: ${{ vars.AMMIT_APPROVED }}`. Clear the variable after the merge. The action needs no secrets. Pin it to a full commit
 hash. See [.github/workflows/ammit.yml](.github/workflows/ammit.yml) for the workflow
 Ammit uses on itself.
 

@@ -21,8 +21,9 @@ pre-commit builds Ammit from source the first time, so you need a Rust toolchain
 
 - `ammit-check` is the gate: open threats, missing evidence, expired acceptances.
 - `ammit-diff` compares your working tree with the last commit (`--base HEAD`). It
-  fails when a threat disappears without a `[[removed]]` entry and warns about
-  downgrades, deleted markers and new files in a component.
+  fails when the change weakens the model or deletes a marker, and warns about new
+  files in a component. If you mean to weaken it, run `ammit diff --base HEAD --approved
+  T-001` yourself and commit with `SKIP=ammit-diff git commit`.
 
 ## With a plain git hook
 

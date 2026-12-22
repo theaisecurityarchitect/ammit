@@ -76,6 +76,10 @@ pub struct Policy {
     /// Longest allowed time for an acceptance, in days from today.
     #[serde(default = "Policy::default_max_accept_days")]
     pub max_accept_days: u32,
+    /// `ammit diff` fails when a change weakens the model or its evidence. It applies
+    /// when it is on before or after the change, so no change can switch it off for itself.
+    #[serde(default = "Policy::default_true")]
+    pub strict_diff: bool,
 }
 
 impl Policy {
@@ -96,6 +100,7 @@ impl Default for Policy {
             fail_on_open: Self::default_fail_on_open(),
             require_test_evidence: true,
             max_accept_days: Self::default_max_accept_days(),
+            strict_diff: true,
         }
     }
 }

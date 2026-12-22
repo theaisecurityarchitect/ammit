@@ -10,7 +10,7 @@
 
 - id: ammit-diff
   name: ammit diff (what this commit changes in the threat model)
-  description: Fails if a threat disappears without a recorded reason; reports downgrades and deleted markers.
+  description: Fails if the change weakens the threat model or deletes a marker.
   entry: ammit diff --base HEAD
   language: rust
   pass_filenames: false

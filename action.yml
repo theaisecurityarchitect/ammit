@@ -16,6 +16,9 @@ inputs:
   base:
     description: Commit to compare with. Defaults to the base of the pull request; empty means no diff.
     default: ${{ github.event.pull_request.base.sha }}
+  approved:
+    description: Threat IDs (and the word "policy") that may get weaker in this change, for example "T-001". Set it from a place the pull request cannot edit, such as a repository variable.
+    default: ""
   upload-sarif:
     description: Upload the results to GitHub code scanning ("true" or "false"). Turn it off for pull requests from forks.
     default: "true"
@@ -49,9 +52,10 @@ runs:
       env:
         AMMIT_ROOT: ${{ inputs.root }}
         AMMIT_BASE: ${{ inputs.base }}
+        AMMIT_APPROVED: ${{ inputs.approved }}
       run: |
-        ammit diff --root "$AMMIT_ROOT" --base "$AMMIT_BASE" --format sarif > "$RUNNER_TEMP/ammit-sarif/diff.sarif" || true
-        ammit diff --root "$AMMIT_ROOT" --base "$AMMIT_BASE"
+        ammit diff --root "$AMMIT_ROOT" --base "$AMMIT_BASE" --approved "$AMMIT_APPROVED" --format sarif > "$RUNNER_TEMP/ammit-sarif/diff.sarif" || true
+        ammit diff --root "$AMMIT_ROOT" --base "$AMMIT_BASE" --approved "$AMMIT_APPROVED"
 
     - name: Upload check results
       if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.upload-sarif == 'true' }}

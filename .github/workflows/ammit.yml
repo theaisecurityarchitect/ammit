@@ -25,6 +25,8 @@ jobs:
       # ammit: verifies T-001 (every pull request is compared with its base)
       - uses: ./
         with:
+          # Only people with write access can set this variable. Clear it after the merge.
+          approved: ${{ vars.AMMIT_APPROVED }}
           # Pull requests from forks get a read-only token and cannot upload. Private
           # repositories have code scanning only with a paid GitHub plan.
           upload-sarif: ${{ !github.event.repository.private && github.event.pull_request.head.repo.fork != true }}

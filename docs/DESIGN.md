@@ -1,6 +1,6 @@
 # Ammit: design
 
-Status: draft, not published. Licence: Apache-2.0 (like Khetem).
+Status: early research project, version 0.1. Licence: Apache-2.0.
 
 ## The idea in one paragraph
 
@@ -62,9 +62,15 @@ Plain comments, so they work in every language.
 |---|---|---|
 | `ammit init` | yes | Writes a starter model. |
 | `ammit check` | yes | Fails if a threat has no status, a mitigated threat lacks code or test evidence, an acceptance expired, or a marker names an unknown ID. Output: text, JSON, SARIF (GitHub code scanning). |
-| `ammit diff --base <ref>` | yes | Reads the model at the base commit through git and compares. Error: a threat is gone without a `[[removed]]` reason. Warnings: status downgraded, acceptance extended, severity lowered, policy loosened, marker deleted, new file in a component without a new threat or a `[[reviewed]]` note. Output: text, JSON, SARIF. |
+| `ammit diff --base <ref>` | yes | Reads the model at the base commit through git and compares. Errors in strict mode (`strict_diff`, the default): threat gone, status downgraded, acceptance extended, severity lowered, policy loosened, scan narrowed, marker deleted. Warning: new file in a component without a new threat or a `[[reviewed]]` note. Output: text, JSON, SARIF. |
 | `ammit context <paths>` | yes | Prints the threats and mitigations for those paths, for a human or an agent. |
 | `ammit review --base <ref>` | no (AI) | Builds a prompt from the diff, the diff findings and the threats of the touched components. Prints the prompt, or asks a model: through the installed Claude Code (`--via claude-cli`) or an OpenAI-compatible server such as one running Qwen (`--via openai-api`). Output: a list of suggestions, text or JSON. Exits 0 whatever the reviewer says, 2 if it could not run. Never closes a threat, never edits the model. |
+
+Why strict mode looks at both sides: a change could remove a protection, mark its threat
+as accepted with an invented owner, and switch the strict mode off, all at once. So strict
+mode applies when it was on before the change or is on after it. A `[[removed]]` reason is
+part of the change too, so it records the reason but does not approve anything. Approval is
+a command-line option, which the CI takes from a place a pull request cannot edit.
 
 How `diff` calls git: `std::process::Command` with fixed arguments, no shell. The ref
 is checked (no leading `-`, no range, few characters), resolved once behind
@@ -103,7 +109,7 @@ never be the only check.
 
 | Threat | Protection | What remains open |
 |---|---|---|
-| A pull request edits the model to hide its own problem. | `ammit diff` reads the model from the base commit; a threat cannot vanish without a recorded reason; model changes need a code owner's approval. | A code owner who approves carelessly. Downgrades are warnings, not errors. |
+| A pull request edits the model to hide its own problem. | `ammit diff` reads the model from the base commit; weakening is an error, the setting before the change counts, and approval (`--approved`) comes from outside the change; model changes need a code owner's approval. | A code owner who approves carelessly. Reworded threats and markers kept on dead code: `diff` does not judge texts. |
 | Prompt injection in the diff, comments or model text steers the AI reviewer. | The AI reviewer has no write token and no tools; diff text is fenced as data; its output is only a proposal; the deterministic gate does not depend on it. | Misleading proposals a human trusts. |
 | Fake evidence: a marker on code that does not mitigate anything. | Mitigations need a test marker too; reviewers see marker changes in the diff; `diff` reports deleted markers. | Ammit checks that evidence exists, not that it is correct. |
 | Supply chain of Ammit itself. | Three dependencies, no network code; `cargo deny` in CI. | The Rust toolchain and the remaining crates. No signed releases yet. |
@@ -120,7 +126,7 @@ The full list is `threats/model.toml` in this repository, so Ammit checks itself
    threat model. Tests.
 2. [x] `diff`, GitHub Action, pre-commit hooks.
 3. [x] `review` with an optional model call (Claude Code CLI or an OpenAI-compatible server), Claude Code skill, agent and hook.
-4. [ ] Use it in the site repo and Khetem. Article and video. Signed releases.
+4. [ ] Use it in other projects. Article and video. Signed releases.
 
 ## Prior art (checked 2026-12-21)
 

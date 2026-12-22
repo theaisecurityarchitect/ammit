@@ -9,6 +9,7 @@ description = "Command-line tool that checks a repository's threat model against
 fail_on_open = "low"
 require_test_evidence = true
 max_accept_days = 365
+strict_diff = true
 
 [scan]
 exclude = ["src/starter.toml"]   # the starter model quotes markers as examples
@@ -101,7 +102,7 @@ severity = "high"
 components = ["model", "diff", "build"]
 assets = ["verdict"]
 status = "mitigated"
-mitigation = "`ammit diff` reads the model from the base commit. A threat that disappears without a recorded reason is an error; downgrades, longer acceptances, lower severities, a weaker policy and deleted markers are reported. Changes to threats/ still need a code owner's review."
+mitigation = "`ammit diff` reads the model from the base commit. A removed threat, a downgrade, a longer acceptance, a lower severity, a weaker policy, a narrower scan and a deleted marker are errors. The strict mode counts as on when it was on before the change, so a change cannot switch it off for itself. Only --approved on the command line lets a named weakening pass. Changes to threats/ still need a code owner's review."
 
 [[threat]]
 id = "T-002"
@@ -282,3 +283,13 @@ components = ["review"]
 assets = ["api-key", "model-content"]
 status = "mitigated"
 mitigation = "`curl` runs without a shell and without its config file, follows no redirects and speaks only http and https. The key goes in over standard input, so no process list or file shows it, and a key that could add lines to curl's config is refused. Repository text is only in the request body, a file in a private folder that is deleted afterwards. Local addresses never go through a proxy."
+
+[[threat]]
+id = "T-020"
+title = "A change approves its own weakening, or a leftover approval lets a later change through"
+stride = ["elevation-of-privilege", "repudiation"]
+severity = "high"
+components = ["diff", "integrations"]
+assets = ["verdict"]
+status = "mitigated"
+mitigation = "Approvals come only from the command line, never from a file in the repository; the action's own workflow takes them from a repository variable. Each approval names one threat or the policy, there is no word for everything, approved weakenings stay visible as warnings, and an approval that matches nothing is reported. Workflow files need a code owner's review."
