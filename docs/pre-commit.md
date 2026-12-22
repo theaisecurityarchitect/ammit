@@ -25,6 +25,9 @@ pre-commit builds Ammit from source the first time, so you need a Rust toolchain
   files in a component. If you mean to weaken it, run `ammit diff --base HEAD --approved
   T-001` yourself and commit with `SKIP=ammit-diff git commit`.
 
+The very first commit of a new repository has nothing to compare with, so `ammit-diff`
+stops there. Make that one commit with `SKIP=ammit-diff git commit`.
+
 ## With a plain git hook
 
 If `ammit` is already on your `PATH`, a small shell script is enough. Save it as
